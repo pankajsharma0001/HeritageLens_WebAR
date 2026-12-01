@@ -1,0 +1,62 @@
+/* ─── Google Fonts ───────────────────────────────────────────────────────────
+   @import rules MUST come before everything else (CSS spec).
+   Playfair Display  → headings (elegant serif)
+   Inter             → body / UI copy (clean sans-serif)
+────────────────────────────────────────────────────────────────────────────── */
+@import url('https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400;0,500;0,600;0,700;1,400;1,500&family=Inter:wght@300;400;500;600&display=swap');
+
+/* ─── Tailwind v4 entry (after @import rules) ───────────────────────────── */
+@import "tailwindcss";
+
+/* ─── Design tokens (CSS custom properties) ─────────────────────────────────
+   These mirror the WebAR back-end's existing colour palette so both surfaces
+   feel like one product.
+────────────────────────────────────────────────────────────────────────────── */
+:root {
+  /* Palette */
+  --brand:      #c8722e;   /* Newari terracotta */
+  --brand-deep: #8a4a1b;
+  --brand-light:#e09a5e;
+  --cream:      #f5f0e8;
+  --cream-dark: #ede5d8;
+  --ink:        #1a0f0a;   /* near-black warm */
+  --muted:      #6b5a4f;   /* secondary text */
+
+  /* Typography */
+  --font-serif: 'Playfair Display', Georgia, 'Times New Roman', serif;
+  --font-sans:  'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+}
+
+/* ─── Base reset / global styles ─────────────────────────────────────────── */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  margin: 0;
+  font-family: var(--font-sans);
+  background-color: var(--cream);
+  color: var(--ink);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* ─── Tailwind theme extension via CSS variables (v4 approach) ──────────── */
+@theme {
+  --color-brand:       #c8722e;
+  --color-brand-deep:  #8a4a1b;
+  --color-brand-light: #e09a5e;
+  --color-cream:       #f5f0e8;
+  --color-cream-dark:  #ede5d8;
+  --color-ink:         #1a0f0a;
+  --color-muted:       #6b5a4f;
+
+  --font-serif: 'Playfair Display', Georgia, 'Times New Roman', serif;
+  --font-sans:  'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+}

@@ -1,0 +1,16 @@
+{
+  "name": "heritagelens-backend",
+  "version": "1.0.0",
+  "description": "HeritageLens — Express HTTPS API backend (weather proxy, config, static assets)",
+  "type": "module",
+  "main": "server.js",
+  "scripts": {
+    "dev":   "node server.js",
+    "start": "NODE_ENV=production node server.js"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "express": "^4.19.2",
+    "selfsigned": "^2.4.1"
+  }
+}
