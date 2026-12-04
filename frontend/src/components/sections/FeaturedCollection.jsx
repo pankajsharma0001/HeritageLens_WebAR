@@ -10,13 +10,12 @@
  */
 
 import { Link } from 'react-router-dom'
-import Badge from '@/components/ui/Badge'
 import HeritageImage from '@/components/ui/HeritageImage'
 import { COLLECTION_ITEMS } from '@/utils/constants'
 
 /** Individual collection card */
 function CollectionCard({ item, className = '' }) {
-  const { badge, title, excerpt, imageUrl, href } = item
+  const { title, imageUrl, href } = item
 
   return (
     <Link
@@ -28,7 +27,6 @@ function CollectionCard({ item, className = '' }) {
       }
       aria-label={title}
     >
-      {/* Background image (absolute so intrinsic image height never overflows grid tracks) */}
       <HeritageImage
         src={imageUrl}
         alt={title}
@@ -36,22 +34,12 @@ function CollectionCard({ item, className = '' }) {
         loading="lazy"
       />
 
-      {/* Dark gradient overlay */}
-      <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/20 to-transparent" />
+      <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/15 to-transparent" />
 
-      {/* Card content */}
       <div className="absolute bottom-0 inset-x-0 p-5 text-white">
-        {badge && (
-          <Badge className="mb-2">{badge}</Badge>
-        )}
-        <h3 className="font-semibold text-sm sm:text-base leading-snug mb-1">
+        <h3 className="font-serif font-semibold text-base sm:text-lg leading-snug">
           {title}
         </h3>
-        {excerpt && (
-          <p className="text-white/70 text-xs leading-relaxed line-clamp-2">
-            {excerpt}
-          </p>
-        )}
       </div>
     </Link>
   )

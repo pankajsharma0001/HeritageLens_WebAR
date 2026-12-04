@@ -79,7 +79,7 @@ export const TOUR_CONFIG = Object.freeze({
     areaRadius: 34,
     pigeons: {
       enabled: true,
-      count: { low: 5, mid: 10, high: 16 },
+      count: { low: 3, mid: 6, high: 10 },
       fleeRadius: 6,
       fleeSpeed: 12,
       scatterHeight: [6, 12],
@@ -110,7 +110,7 @@ export const TOUR_CONFIG = Object.freeze({
     collisionScale: 1.0,
     rings: [
       {
-        count: { low: 4, mid: 6, high: 8 },
+        count: { low: 3, mid: 5, high: 8 },
         radius: 26,
         startAngleDeg: 40,
         spreadDeg: 280,

@@ -10,27 +10,16 @@
 
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Heart, Landmark, MapPin, Scan, Sparkles } from 'lucide-react'
+import { Heart, Landmark, MapPin, Scan } from 'lucide-react'
 import HeritageImage from '@/components/ui/HeritageImage'
-
-const BADGE_STYLES = {
-  unesco: 'bg-white/95 text-[#4a3525] shadow-sm',
-  dark:   'bg-[#5c4028]/90 text-white shadow-sm',
-}
-
-const BADGE_POSITIONS = {
-  'top-right': 'top-3 right-3',
-  'top-left':  'top-3 left-3',
-}
+import { getPreference, setPreference } from '@/utils/preferences'
 
 export default function CollectionItemCard({ item }) {
   const {
     id,
     title,
     location,
-    era,
     category = 'site',
-    badge,
     image,
     actionLabel = 'View in 3D',
     actionHref,
@@ -38,7 +27,21 @@ export default function CollectionItemCard({ item }) {
     routeState,
   } = item
 
-  const [favorited, setFavorited] = useState(false)
+  const [favorited, setFavorited] = useState(() => {
+    const saved = getPreference('collection.favorites', [])
+    return Array.isArray(saved) && saved.includes(id)
+  })
+
+  function handleToggleFavorite() {
+    setFavorited((prev) => {
+      const next = !prev
+      const saved = getPreference('collection.favorites', [])
+      const list = Array.isArray(saved) ? saved.filter((itemId) => itemId !== id) : []
+      if (next) list.push(id)
+      setPreference('collection.favorites', list)
+      return next
+    })
+  }
 
   const CategoryIcon = category === 'artifact' ? Landmark : MapPin
   const detailPath = actionHref || `/collection/${id}`
@@ -64,26 +67,10 @@ export default function CollectionItemCard({ item }) {
         >
           <HeritageImage
             src={image}
-            alt={`${title} — ${location}`}
+            alt={location ? `${title} — ${location}` : title}
             className="absolute inset-0 w-full h-full object-cover object-center transition-transform duration-700 group-hover:scale-105"
             loading="lazy"
           />
-
-          {badge?.label && (
-            <span
-              className={
-                'absolute inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full ' +
-                'text-[10px] font-semibold uppercase tracking-wider backdrop-blur-sm ' +
-                (BADGE_STYLES[badge.variant] ?? BADGE_STYLES.unesco) + ' ' +
-                (BADGE_POSITIONS[badge.position] ?? BADGE_POSITIONS['top-right'])
-              }
-            >
-              {badge.variant !== 'dark' && (
-                <Sparkles size={11} className="text-brand" aria-hidden="true" />
-              )}
-              {badge.label}
-            </span>
-          )}
         </a>
       ) : (
         <Link
@@ -94,57 +81,35 @@ export default function CollectionItemCard({ item }) {
         >
           <HeritageImage
             src={image}
-            alt={`${title} — ${location}`}
+            alt={location ? `${title} — ${location}` : title}
             className="absolute inset-0 w-full h-full object-cover object-center transition-transform duration-700 group-hover:scale-105"
             loading="lazy"
           />
-
-          {badge?.label && (
-            <span
-              className={
-                'absolute inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full ' +
-                'text-[10px] font-semibold uppercase tracking-wider backdrop-blur-sm ' +
-                (BADGE_STYLES[badge.variant] ?? BADGE_STYLES.unesco) + ' ' +
-                (BADGE_POSITIONS[badge.position] ?? BADGE_POSITIONS['top-right'])
-              }
-            >
-              {badge.variant !== 'dark' && (
-                <Sparkles size={11} className="text-brand" aria-hidden="true" />
-              )}
-              {badge.label}
-            </span>
-          )}
         </Link>
       )}
 
       {/* ── Card Body ── */}
       <div className="flex flex-1 flex-col justify-between p-5">
-        <div>
-          <div className="flex items-start justify-between gap-3">
-            {isExternal ? (
-              <a href={cardPath} className="no-underline">
-                <h2 className="font-serif text-[1.35rem] leading-snug text-[#5c4028] font-medium hover:text-brand transition-colors">
-                  {title}
-                </h2>
-              </a>
-            ) : (
-              <Link to={cardPath} state={routeState} className="no-underline">
-                <h2 className="font-serif text-[1.35rem] leading-snug text-[#5c4028] font-medium hover:text-brand transition-colors">
-                  {title}
-                </h2>
-              </Link>
-            )}
-            <CategoryIcon
-              size={18}
-              strokeWidth={1.6}
-              className="text-muted/80 shrink-0 mt-1"
-              aria-hidden="true"
-            />
-          </div>
-
-          <p className="text-xs text-muted mt-1">
-            {[location, era].filter(Boolean).join(' • ')}
-          </p>
+        <div className="flex items-start justify-between gap-3">
+          {isExternal ? (
+            <a href={cardPath} className="no-underline">
+              <h2 className="font-serif text-[1.35rem] leading-snug text-[#5c4028] font-medium hover:text-brand transition-colors">
+                {title}
+              </h2>
+            </a>
+          ) : (
+            <Link to={cardPath} state={routeState} className="no-underline">
+              <h2 className="font-serif text-[1.35rem] leading-snug text-[#5c4028] font-medium hover:text-brand transition-colors">
+                {title}
+              </h2>
+            </Link>
+          )}
+          <CategoryIcon
+            size={18}
+            strokeWidth={1.6}
+            className="text-muted/80 shrink-0 mt-1"
+            aria-hidden="true"
+          />
         </div>
 
         {/* ── Bottom Actions ── */}
@@ -170,7 +135,7 @@ export default function CollectionItemCard({ item }) {
 
           <button
             type="button"
-            onClick={() => setFavorited((prev) => !prev)}
+            onClick={handleToggleFavorite}
             aria-label={favorited ? `Remove ${title} from favorites` : `Save ${title} to favorites`}
             aria-pressed={favorited}
             className={

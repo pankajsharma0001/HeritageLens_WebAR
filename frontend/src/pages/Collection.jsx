@@ -11,7 +11,6 @@ export default function Collection() {
   return (
     <CollectionGallery
       title={COLLECTION_PAGE_COPY.title}
-      subtitle={COLLECTION_PAGE_COPY.subtitle}
       items={HERITAGE_COLLECTIONS}
       ariaLabel="Heritage items"
     />

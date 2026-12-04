@@ -15,8 +15,6 @@ import { SITE_IMAGES } from '@/utils/images'
 
 export const COLLECTION_PAGE_COPY = {
   title: 'The Heritage Collection',
-  subtitle:
-    "Discover and interact with the digital preservation of Nepal's architectural and artistic marvels. Our collection bridges centuries of craftsmanship with immersive augmented reality experiences.",
 }
 
 export const HERITAGE_COLLECTIONS = [
@@ -78,8 +76,6 @@ function buildExperienceItems({ actionLabel, targetPath }) {
  */
 export const AR_COLLECTION_PAGE_COPY = {
   title: 'AR Collection',
-  subtitle:
-    'Point your mobile or desktop camera at a supported heritage souvenir to awaken Nepal’s sacred architecture in real-time augmented reality—complete with 3D reconstructions, spatial audio, and live Patan weather.',
 }
 
 export const AR_COLLECTION_ITEMS = buildExperienceItems({
@@ -95,8 +91,6 @@ export const AR_COLLECTION_ITEMS = buildExperienceItems({
  */
 export const TOUR_COLLECTION_PAGE_COPY = {
   title: 'Virtual Tour',
-  subtitle:
-    'Step inside Nepal’s historic monuments from anywhere in the world. Explore interactive 3D reconstructions with free-walk navigation, spatial audio, and live Patan atmospheric conditions—no physical souvenir required.',
 }
 
 export const TOUR_COLLECTION_ITEMS = buildExperienceItems({

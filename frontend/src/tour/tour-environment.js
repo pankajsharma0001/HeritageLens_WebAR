@@ -71,18 +71,25 @@ export class TourEnvironment {
     this._weatherIsDay = null;
     this._weatherCloud = null;
     this._weatherPrecip = false;
+    // Audio state guards so update() doesn't re-invoke Web Audio 60×/sec
+    this._audioRainOn = false;
+    this._audioNightOn = false;
+    this._audioMuted = null;
+    this._lastRainVol = -1;
+    this._lastNightVol = -1;
   }
 
-  /** Per-tier quality knobs, mirroring ar-controller._detectQuality (env parts). */
+  /** Per-tier quality knobs, tuned for smooth performance even on budget phones. */
   _resolveQ(tier) {
     const q = CONFIG.quality || {};
     const pick = (o, l, m, h) => (o && o[tier] != null ? o[tier] : (tier === 'high' ? h : tier === 'mid' ? m : l));
     return {
-      cloudOctaves: pick(q.cloudOctaves, 4, 5, 5),
-      minCloudOctaves: pick(q.minCloudOctaves, 2, 3, 3),
-      rainCount: pick(q.rainCount, 1200, 2200, 3200),
-      skySegments: pick(q.skySegments, [40, 26], [48, 32], [48, 32]),
-      groundSegments: pick(q.groundSegments, 72, 96, 96),
+      cloudOctaves: pick(q.cloudOctaves, 2, 3, 4),
+      minCloudOctaves: pick(q.minCloudOctaves, 1, 1, 1),
+      rainCount: pick(q.rainCount, 450, 1100, 1800),
+      skySegments: tier === 'low' ? [16, 10] : [24, 16],
+      groundSegments: tier === 'low' ? 32 : 48,
+      singleStarLayer: tier === 'low',
     };
   }
 
@@ -156,7 +163,10 @@ export class TourEnvironment {
       depthWrite: false,
       depthTest: true,
       fog: false,
-      defines: { FBM_MAX_OCTAVES: this._q.cloudOctaves },
+      defines: {
+        FBM_MAX_OCTAVES: this._q.cloudOctaves,
+        STAR_LAYERS: this._q.singleStarLayer ? 1 : 2,
+      },
       uniforms: {
         uOctaves: { value: this._skyOctaves },
         uClouds: { value: 1.0 },
@@ -200,102 +210,105 @@ export class TourEnvironment {
         uniform vec3 moonDir, moonColor;
         uniform int uOctaves;
         uniform float uClouds;
-        float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7))) * 43758.5453); }
-        float hash21(vec2 p){ p = fract(p * vec2(123.34, 345.45));
-          p += dot(p, p + 34.345); return fract(p.x * p.y); }
-        float noise(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f);
-          return mix(mix(hash(i),        hash(i+vec2(1,0)), f.x),
-                     mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)), f.x), f.y); }
-        float fbm(vec2 p){ float v=0.0, a=0.5;
-          for(int i=0;i<FBM_MAX_OCTAVES;i++){ if(i>=uOctaves) break; v += a*noise(p); p*=2.02; a*=0.5; } return v; }
+        float hash(vec2 p){
+          p = fract(p * vec2(123.34, 456.21));
+          p += dot(p, p + 45.32);
+          return fract(p.x * p.y);
+        }
+        float noise(vec2 p){
+          vec2 i = floor(p), f = fract(p);
+          f = f * f * (3.0 - 2.0 * f);
+          return mix(mix(hash(i),        hash(i + vec2(1.0, 0.0)), f.x),
+                     mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
+        }
+        float fbm(vec2 p){
+          float v = 0.0, a = 0.5;
+          for (int i = 0; i < FBM_MAX_OCTAVES; i++) {
+            if (i >= uOctaves) break;
+            v += a * noise(p);
+            p = p * 2.03 + vec2(17.1, 31.7);
+            a *= 0.5;
+          }
+          return v;
+        }
         float hash3D(vec3 p) {
           p = fract(p * vec3(443.897, 441.423, 437.195));
           p += dot(p, p.yxz + 19.19);
           return fract((p.x + p.y) * p.z);
         }
-        float noise3D(vec3 p) {
-          vec3 i = floor(p), f = fract(p);
-          f = f * f * (3.0 - 2.0 * f);
-          return mix(
-            mix(mix(hash3D(i),             hash3D(i+vec3(1,0,0)), f.x),
-                mix(hash3D(i+vec3(0,1,0)), hash3D(i+vec3(1,1,0)), f.x), f.y),
-            mix(mix(hash3D(i+vec3(0,0,1)), hash3D(i+vec3(1,0,1)), f.x),
-                mix(hash3D(i+vec3(0,1,1)), hash3D(i+vec3(1,1,1)), f.x), f.y), f.z);
-        }
-        float fbm3D(vec3 p) { float v=0.0, a=0.5;
-          for(int i=0;i<FBM_MAX_OCTAVES;i++){ if(i>=uOctaves) break; v += a*noise3D(p); p*=2.02; a*=0.5; } return v; }
         void main(){
           vec3 dir = normalize(vP);
           float skyT = clamp(dir.y, 0.0, 1.0);
           float atmosBlend = pow(skyT, 0.65);
           vec3 col = mix(horizon, zenith, atmosBlend);
-          // STARFIELD (tour) — scattered on 3D view-sphere cells rather than a
-          // regular azimuth/elevation grid, so there are NO straight lines and no
-          // pole pinching, and every star is JITTERED off its cell centre. Two
-          // layers at different scales give natural clustering and irregular gaps;
-          // starDensity sets how many cells light up, so gaps are randomised.
-          if (stars > 0.001) {
-            float starSum = 0.0;
-            for (int L = 0; L < 2; L++) {
-              float scale = (L == 0) ? 18.0 : 31.0;
-              vec3 sp = dir * scale;
-              vec3 cell = floor(sp);
-              vec3 f = fract(sp) - 0.5;
-              float n = hash3D(cell + float(L) * 11.0);
-              float present = step(1.0 - starDensity * (L == 0 ? 1.0 : 0.55), n);
-              vec3 jit = vec3(hash3D(cell + 1.7), hash3D(cell + 4.3), hash3D(cell + 8.9)) - 0.5;
-              float d = length(f - jit * 0.55);           // star sits off-centre
-              float sz = 0.045 + 0.06 * fract(n * 41.3);  // varied star sizes
-              float pt = smoothstep(sz, 0.0, d);
-              float tw = 0.55 + 0.45 * sin(time * 2.5 + n * 60.0); // twinkle
-              starSum += present * pt * tw * (0.45 + 0.8 * fract(n * 13.7)); // varied brightness
+
+          // Early-out below the horizon: skip stars, moon, and clouds for ~40% of sky pixels
+          if (dir.y > -0.04) {
+            if (stars > 0.001) {
+              float starSum = 0.0;
+              for (int L = 0; L < STAR_LAYERS; L++) {
+                float scale = (L == 0) ? 18.0 : 31.0;
+                vec3 sp = dir * scale;
+                vec3 cell = floor(sp);
+                vec3 f = fract(sp) - 0.5;
+                float n = hash3D(cell + float(L) * 11.0);
+                float present = step(1.0 - starDensity * (L == 0 ? 1.0 : 0.55), n);
+                if (present > 0.5) {
+                  vec3 jit = vec3(hash3D(cell + 1.7), hash3D(cell + 4.3), hash3D(cell + 8.9)) - 0.5;
+                  float d = length(f - jit * 0.55);
+                  float sz = 0.045 + 0.06 * fract(n * 41.3);
+                  float pt = smoothstep(sz, 0.0, d);
+                  float tw = 0.55 + 0.45 * sin(time * 2.5 + n * 60.0);
+                  starSum += pt * tw * (0.45 + 0.8 * fract(n * 13.7));
+                }
+              }
+              float ext = smoothstep(-0.02, 0.35, dir.y);
+              col += vec3(0.9, 0.95, 1.0) * (starSum * ext * stars * 2.6);
             }
-            float ext = smoothstep(-0.02, 0.35, dir.y); // fade toward/below the horizon
-            col += vec3(0.9, 0.95, 1.0) * (starSum * ext * stars * 2.6);
           }
+
           float s = max(dot(dir, lightDir), 0.0);
-          // Sun disc as an angular radius so uSunSize scales it cleanly (tour-only).
           float sAng = acos(clamp(s, -1.0, 1.0));
-          float sunR = 0.028 * max(uSunSize, 0.05);   // ~1.6° * size
+          float sunR = 0.028 * max(uSunSize, 0.05);
           float sunCore = smoothstep(sunR, sunR * 0.55, sAng) * 4.0;
-          float sunHalo = (pow(s, 1000.0) * 1.8 + pow(s, 16.0) * 0.45 + pow(s, 4.0) * 0.20) * (1.0 - moon);
+          float sunHalo = (pow(s, 512.0) * 1.8 + pow(s, 16.0) * 0.45 + pow(s, 4.0) * 0.20) * (1.0 - moon);
           col += lightCol * (sunHalo * sunBrightness);
-          if (moon > 0.001) {
+
+          if (moon > 0.001 && dir.y > -0.08) {
             vec3 f = normalize(moonDir);
             float cd = dot(dir, f);
             float ang = acos(clamp(cd, -1.0, 1.0));
             float glow = moonGlow * exp(-max(ang - moonRadius, 0.0) / (moonRadius * 1.6));
             col += moonColor * glow * moon;
-            vec3 r = normalize(cross(vec3(0.0, 1.0, 0.0), f));
-            vec3 u = cross(f, r);
-            vec2 muv = vec2(dot(dir, r), dot(dir, u)) / moonRadius;
-            float rr = length(muv);
-            float disc = smoothstep(1.0, 0.95, rr);
-            if (disc > 0.0) {
-              float maria = fbm(muv * 1.7 + 7.3);
-              float craters = fbm(muv * 6.5 + 21.0);
-              float shade = mix(0.7, 1.08, maria) * mix(0.9, 1.02, craters);
-              float limb = sqrt(max(1.0 - rr * rr, 0.0));
-              vec3 surf = moonColor * shade * mix(0.5, 1.0, limb);
-              col = mix(col, surf, disc * moon);
+            if (ang < moonRadius * 1.05) {
+              vec3 r = normalize(cross(vec3(0.0, 1.0, 0.0), f));
+              vec3 u = cross(f, r);
+              vec2 muv = vec2(dot(dir, r), dot(dir, u)) / moonRadius;
+              float rr = length(muv);
+              float disc = smoothstep(1.0, 0.95, rr);
+              if (disc > 0.0) {
+                float maria = fbm(muv * 1.7 + 7.3);
+                float craters = noise(muv * 6.5 + 21.0);
+                float shade = mix(0.7, 1.08, maria) * mix(0.9, 1.02, craters);
+                float limb = sqrt(max(1.0 - rr * rr, 0.0));
+                vec3 surf = moonColor * shade * mix(0.5, 1.0, limb);
+                col = mix(col, surf, disc * moon);
+              }
             }
           }
+
           float finalAlpha = 0.0;
           vec3 cloudShade = vec3(0.0);
-          if (uClouds > 0.5) {
-            float dirYClamped = clamp(dir.y, -0.05, 1.0);
-            vec3 pCloud = vec3(dir.x, dirYClamped * 0.45, dir.z) * cloudScale * 2.5;
-            vec3 drift3D = vec3(time * 0.003, time * 0.001, time * 0.002);
-            float warp = fbm3D(pCloud * 0.45 + drift3D);
-            float baseMass = fbm3D(pCloud * 0.95 + warp * 0.65 + drift3D);
-            float detailPuff = fbm3D(pCloud * 2.4 + warp * 0.85 + drift3D * 1.3);
-            float density = baseMass * 0.65 + detailPuff * 0.35;
+          // Fast dome-projected 2D fbm clouds (~6x fewer hash ops than triple 3D fbm)
+          if (uClouds > 0.5 && dir.y > 0.005) {
+            vec2 domeUV = (dir.xz / (dir.y + 0.32)) * cloudScale * 1.15;
+            vec2 drift = vec2(time * 0.006, time * 0.004);
+            float warp = noise(domeUV * 0.65 + drift) * 0.65 + noise(domeUV * 1.35 - drift * 0.7) * 0.35;
+            float density = fbm(domeUV + vec2(warp * 0.75, -warp * 0.55) + drift);
             float threshold = 1.0 - coverage;
             float cloudMask = smoothstep(threshold, threshold + cloudSharp, density);
-            vec3 sunNorm = normalize(lightDir);
-            float sunLightDot = max(0.0, dot(dir, sunNorm));
             float lit = smoothstep(threshold, threshold + 0.35, density);
-            float rimGlow = pow(sunLightDot, 6.0) * 0.35;
+            float rimGlow = pow(s, 6.0) * 0.35;
             vec3 baseShadow = mix(cloudShadowCol, cloudCol * 0.85, 1.0 - cloudShadow);
             vec3 litHighlight = cloudCol * (1.0 + rimGlow);
             cloudShade = mix(baseShadow, litHighlight, lit);
@@ -362,6 +375,8 @@ export class TourEnvironment {
     );
     ground.rotation.x = -Math.PI / 2;
     ground.position.y = -0.02;
+    ground.matrixAutoUpdate = false;
+    ground.updateMatrix();
     this.scene.add(ground);
     this.ground = ground;
   }
@@ -540,16 +555,36 @@ export class TourEnvironment {
     if (this.audio) {
       const aCfg = CONFIG.audio;
       const stormGain = falloff * (aCfg.rainBaseVolume != null ? aCfg.rainBaseVolume : 0.9);
-      if (stormActive) { this.audio.startRain(); this.audio.setRainVolume(stormGain); }
-      else { this.audio.stopRain(); this.audio.stopThunder(); }
+      if (stormActive) {
+        if (!this._audioRainOn) { this.audio.startRain(); this._audioRainOn = true; }
+        if (Math.abs(stormGain - this._lastRainVol) > 0.015) {
+          this.audio.setRainVolume(stormGain);
+          this._lastRainVol = stormGain;
+        }
+      } else if (this._audioRainOn) {
+        this.audio.stopRain();
+        this.audio.stopThunder();
+        this._audioRainOn = false;
+        this._lastRainVol = -1;
+      }
 
       const isNight = this.isNight();
-      if (!isNight) this.audio.unmute(); else this.audio.mute();
+      if (this._audioMuted !== isNight) {
+        if (!isNight) this.audio.unmute();
+        else this.audio.mute();
+        this._audioMuted = isNight;
+      }
       if (isNight) {
-        this.audio.startNight();
-        this.audio.setNightVolume(falloff * (aCfg.nightBaseVolume != null ? aCfg.nightBaseVolume : 0.8));
-      } else {
+        if (!this._audioNightOn) { this.audio.startNight(); this._audioNightOn = true; }
+        const nightVol = falloff * (aCfg.nightBaseVolume != null ? aCfg.nightBaseVolume : 0.8);
+        if (Math.abs(nightVol - this._lastNightVol) > 0.015) {
+          this.audio.setNightVolume(nightVol);
+          this._lastNightVol = nightVol;
+        }
+      } else if (this._audioNightOn) {
         this.audio.stopNight();
+        this._audioNightOn = false;
+        this._lastNightVol = -1;
       }
     }
   }

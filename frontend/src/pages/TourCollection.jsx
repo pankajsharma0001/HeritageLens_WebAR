@@ -13,7 +13,6 @@ export default function TourCollection() {
   return (
     <CollectionGallery
       title={TOUR_COLLECTION_PAGE_COPY.title}
-      subtitle={TOUR_COLLECTION_PAGE_COPY.subtitle}
       items={TOUR_COLLECTION_ITEMS}
       ariaLabel="Virtual tour heritage items"
     />

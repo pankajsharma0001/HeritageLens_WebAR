@@ -6,7 +6,7 @@
  * Supports both full-width card mode and compact floating HUD mode.
  */
 
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Check, ChevronDown } from 'lucide-react'
 
 export default function ModeSelect({
@@ -22,7 +22,6 @@ export default function ModeSelect({
 }) {
   const [open, setOpen] = useState(false)
   const rootRef = useRef(null)
-  const labelId = useId()
 
   const selected = options.find((opt) => opt.value === value) ?? options[0]
 
@@ -56,21 +55,11 @@ export default function ModeSelect({
 
   return (
     <div ref={rootRef} className={`relative ${compact ? 'inline-block' : 'w-full text-left'} ${className}`}>
-      {label && !compact && (
-        <span
-          id={labelId}
-          className="block text-[11px] font-semibold uppercase tracking-wider text-[#f5efe6]/65 mb-1.5"
-        >
-          {label}
-        </span>
-      )}
-
       <button
         type="button"
         aria-haspopup="listbox"
         aria-expanded={open}
-        aria-labelledby={label && !compact ? labelId : undefined}
-        aria-label={compact && label ? `${label}: ${selected?.label || ''}` : undefined}
+        aria-label={label ? `${label}: ${selected?.label || ''}` : undefined}
         disabled={disabled}
         onClick={() => setOpen((prev) => !prev)}
         className={

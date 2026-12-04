@@ -8,7 +8,6 @@
 import { SITE_IMAGES } from '@/utils/images'
 
 export const APP_NAME = 'HeritageAR'
-export const TAGLINE  = 'Experience Nepal Heritage in AR'
 
 /** Backend base URL — empty string in dev (Vite proxy forwards /api). */
 export const API_BASE = import.meta.env.VITE_API_BASE ?? ''
@@ -30,7 +29,7 @@ export const WEATHER_MODE_OPTIONS = [
 
 /** Navigation modes supported by the 3D Virtual Tour */
 export const TOUR_MOVE_MODE_OPTIONS = [
-  { value: 'waypoint', label: 'Waypoint (Teleport)' },
+  { value: 'waypoint', label: 'Waypoint' },
   { value: 'walk',     label: 'Free Walk' },
 ]
 
@@ -43,52 +42,32 @@ export const NAV_LINKS = [
 
 /** How-it-works steps */
 export const HOW_IT_WORKS_STEPS = [
-  {
-    id: 1,
-    icon: 'camera',
-    title: 'Allow Camera',
-    description:
-      'Grant secure camera access through your mobile browser. No application downloads or installs are required to start your journey.',
-  },
-  {
-    id: 2,
-    icon: 'scan',
-    title: 'Point at Artwork',
-    description:
-      'Aim your camera at any HeritageAR-enabled souvenir or artifact. Our system recognises the unique geometry of Nepalese craftsmanship, instantly.',
-  },
-  {
-    id: 3,
-    icon: 'sparkles',
-    title: 'Explore History',
-    description:
-      'Watch as digital narratives, historical contexts, and 3D reconstructions bloom over the physical world in high-definition AR.',
-  },
+  { id: 1, icon: 'camera',   title: 'Allow Camera' },
+  { id: 2, icon: 'scan',     title: 'Point at Artwork' },
+  { id: 3, icon: 'sparkles', title: 'Explore History' },
 ]
 
 /** Featured collection items — swap images in `src/utils/images.js` */
 export const COLLECTION_ITEMS = [
   {
-    id:        'golden-window',
-    size:      'large',
-    badge:     'Featured Artifact',
-    title:     'The Golden Window of Patan',
-    excerpt:   'Detailed 3D reconstruction reveals the hidden spiritual symbols within each intricate window carving…',
-    imageUrl:  SITE_IMAGES.collection.goldenWindow,
-    href:      '/collection/golden-window',
+    id:       'golden-window',
+    size:     'large',
+    title:    'The Golden Window of Patan',
+    imageUrl: SITE_IMAGES.collection.goldenWindow,
+    href:     '/collection/golden-window',
   },
   {
-    id:        'sonic-heritage',
-    size:      'small',
-    title:     'Sonic Heritage',
-    imageUrl:  SITE_IMAGES.collection.sonicHeritage,
-    href:      '/collection/sonic-heritage',
+    id:       'sonic-heritage',
+    size:     'small',
+    title:    'Sonic Heritage',
+    imageUrl: SITE_IMAGES.collection.sonicHeritage,
+    href:     '/collection/sonic-heritage',
   },
   {
-    id:        'sacred-thangka',
-    size:      'small',
-    title:     'Sacred Thangka AR',
-    imageUrl:  SITE_IMAGES.collection.sacredThangka,
-    href:      '/collection/sacred-thangka',
+    id:       'sacred-thangka',
+    size:     'small',
+    title:    'Sacred Thangka AR',
+    imageUrl: SITE_IMAGES.collection.sacredThangka,
+    href:     '/collection/sacred-thangka',
   },
 ]

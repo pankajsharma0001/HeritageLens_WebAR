@@ -11,6 +11,8 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import {
   ArrowLeft,
   BookOpen,
+  Calendar,
+  Crown,
   Loader2,
   Scan,
   Share2,
@@ -21,14 +23,12 @@ import { useToast } from '@/components/ui/Toast'
 import { getCollectionById } from '@/data/collections'
 import { arApi } from '@/services/api'
 
-/** Reusable key-value metadata card (Period / Built By) */
-function MetaCard({ label, value }) {
+/** Self-explanatory icon + value metadata pill (no secondary micro-label) */
+function MetaPill({ icon: Icon, value }) {
   if (!value) return null
   return (
-    <div className="rounded-xl bg-white/80 border border-brand/10 px-4 py-3.5 shadow-[0_1px_6px_rgba(0,0,0,0.03)]">
-      <p className="text-[10px] font-semibold uppercase tracking-widest text-muted mb-1">
-        {label}
-      </p>
+    <div className="flex items-center gap-2.5 rounded-xl bg-white/80 border border-brand/10 px-4 py-3 shadow-[0_1px_6px_rgba(0,0,0,0.03)]">
+      <Icon size={15} className="text-brand shrink-0" aria-hidden="true" />
       <p className="font-serif text-sm sm:text-[0.95rem] font-medium text-ink leading-snug">
         {value}
       </p>
@@ -65,10 +65,7 @@ export default function CollectionDetail() {
     return (
       <main className="min-h-screen bg-cream pt-28 pb-20 px-6 text-center">
         <div className="max-w-md mx-auto">
-          <h1 className="font-serif text-3xl text-ink mb-3">Artifact Not Found</h1>
-          <p className="text-muted text-sm mb-6">
-            This heritage item could not be found in the collection.
-          </p>
+          <h1 className="font-serif text-3xl text-ink mb-6">Artifact Not Found</h1>
           <Link
             to="/collection"
             className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#6e472b] text-white text-sm font-medium no-underline hover:bg-[#583821] transition-colors"
@@ -82,7 +79,6 @@ export default function CollectionDetail() {
   }
 
   const displayTitle = item.detailTitle || item.title
-  const displaySubtitle = item.subtitle || item.location
 
   /** Connect to backend AR API (/api/config + /api/weather) and launch AR */
   async function handleStartAR() {
@@ -156,33 +152,15 @@ export default function CollectionDetail() {
           {/* Scrollable content */}
           <div className="flex-1 overflow-y-auto px-6 py-7 sm:px-8 sm:py-8">
 
-            {/* Badge */}
-            {item.detailBadge && (
-              <span className="inline-block px-3 py-1 rounded-full bg-[#f0decb] text-[#9e5525] text-[10px] font-semibold uppercase tracking-widest mb-4">
-                {item.detailBadge}
-              </span>
-            )}
-
             {/* Title */}
-            <h1 className="font-serif text-3xl sm:text-4xl font-semibold text-ink tracking-tight leading-tight">
+            <h1 className="font-serif text-3xl sm:text-4xl font-semibold text-ink tracking-tight leading-tight mb-5">
               {displayTitle}
             </h1>
 
-            {/* Subtitle + decorative line */}
-            {displaySubtitle && (
-              <div className="flex items-center gap-3 mt-1.5 mb-6">
-                <p className="font-serif italic text-base text-[#8a6a50] shrink-0">
-                  {displaySubtitle}
-                </p>
-                <span className="flex-1 h-px bg-brand/20" aria-hidden="true" />
-                <span className="w-1.5 h-1.5 rotate-45 border border-brand/40 shrink-0" aria-hidden="true" />
-              </div>
-            )}
-
-            {/* Period / Built By cards */}
-            <div className="grid grid-cols-2 gap-3">
-              <MetaCard label="Period" value={item.era} />
-              <MetaCard label="Built By" value={item.builtBy} />
+            {/* Era / Patron pills */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <MetaPill icon={Calendar} value={item.era} />
+              <MetaPill icon={Crown} value={item.builtBy} />
             </div>
 
             {/* Ornament divider */}

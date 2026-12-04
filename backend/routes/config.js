@@ -18,14 +18,22 @@
 
 import express from 'express';
 import { APP_CONFIG } from '../config/appConfig.js';
+import { versionAssetUrl } from '../middleware/staticAssets.js';
 
 const router = express.Router();
 
+export function getVersionedAppConfig() {
+  return {
+    ...APP_CONFIG,
+    assets: Object.fromEntries(
+      Object.entries(APP_CONFIG.assets).map(([k, v]) => [k, versionAssetUrl(v)]),
+    ),
+  };
+}
+
 router.get('/', (req, res) => {
-  // Send a deep clone as plain JSON (Object.freeze only prevents mutation,
-  // not serialisation — this is safe and fast).
   res.setHeader('Cache-Control', 'no-store');
-  res.json(APP_CONFIG);
+  res.json(getVersionedAppConfig());
 });
 
 export default router;

@@ -17,6 +17,9 @@ import { ARController } from '@/ar/ar-controller'
 import ModeSelect from '@/components/ui/ModeSelect'
 import { arApi } from '@/services/api'
 import { WEATHER_MODE_OPTIONS } from '@/utils/constants'
+import { getPreference, setPreference } from '@/utils/preferences'
+
+const VALID_WEATHER_MODES = WEATHER_MODE_OPTIONS.map((o) => o.value)
 
 function friendlyError(err) {
   const name = err?.name
@@ -44,10 +47,13 @@ export default function ArExperience() {
 
   const [session, setSession] = useState(initialSession)
   const [phase, setPhase] = useState(initialSession ? 'ready' : 'loading-config') // 'loading-config' | 'ready' | 'starting' | 'running' | 'error'
-  const [weatherMode, setWeatherMode] = useState(
-    () => initialSession?.config?.environment?.mode || 'day-rain',
+  const [weatherMode, setWeatherMode] = useState(() =>
+    getPreference(
+      'ar.weatherMode',
+      initialSession?.config?.environment?.mode || 'day-rain',
+      VALID_WEATHER_MODES,
+    ),
   )
-  const [statusMsg, setStatusMsg] = useState('')
   const [errorMsg, setErrorMsg] = useState('')
 
   // Fetch backend AR config if the user navigated directly to `/ar`
@@ -60,7 +66,9 @@ export default function ArExperience() {
         if (!active) return
         setSession(data)
         if (data?.config?.environment?.mode) {
-          setWeatherMode(data.config.environment.mode)
+          setWeatherMode(
+            getPreference('ar.weatherMode', data.config.environment.mode, VALID_WEATHER_MODES),
+          )
         }
         setPhase('ready')
       })
@@ -94,6 +102,7 @@ export default function ArExperience() {
 
   function handleWeatherChange(nextMode) {
     setWeatherMode(nextMode)
+    setPreference('ar.weatherMode', nextMode)
     if (session?.config?.environment) {
       session.config.environment.mode = nextMode
     }
@@ -105,7 +114,6 @@ export default function ArExperience() {
     if (!session?.config || !arRootRef.current || phase === 'starting') return
     setPhase('starting')
     setErrorMsg('')
-    setStatusMsg('Starting camera & loading 3D temple…')
 
     try {
       const configWithMode = {
@@ -121,12 +129,10 @@ export default function ArExperience() {
       await ctrl.unlockAudio()
       await ctrl.start()
       setPhase('running')
-      setStatusMsg('')
     } catch (err) {
       console.error('[AR start failed]', err)
       setErrorMsg(friendlyError(err))
       setPhase('error')
-      setStatusMsg('')
     }
   }
 
@@ -177,22 +183,16 @@ export default function ArExperience() {
       {phase !== 'running' && (
         <div className="fixed inset-0 z-[55] grid place-items-center p-5 bg-[radial-gradient(120%_120%_at_50%_0%,#1c130c_0%,#0a0705_70%)]">
           <div className="w-full max-w-sm text-center rounded-2xl bg-[#120e0a]/90 border border-brand/35 p-7 backdrop-blur-md shadow-2xl">
-            <h1 className="font-serif text-3xl text-brand mb-1">HeritageAR</h1>
-            <p className="text-sm text-[#f5efe6]/80 mb-4">{siteTitle} · Patan Durbar Square</p>
+            <h1 className="font-serif text-3xl text-brand mb-6">{siteTitle}</h1>
 
             {phase === 'loading-config' && (
-              <div className="flex items-center justify-center gap-2.5 py-4 text-sm text-[#f5efe6]/80">
-                <Loader2 size={18} className="animate-spin text-brand" />
-                <span>Connecting to AR backend…</span>
+              <div className="flex items-center justify-center py-4">
+                <Loader2 size={22} className="animate-spin text-brand" aria-label="Loading" />
               </div>
             )}
 
             {(phase === 'ready' || phase === 'starting') && (
               <>
-                <p className="text-xs text-[#f5efe6]/75 leading-relaxed mb-5">
-                  Point your camera at the Krishna Mandir marker, then move around it to explore the 3D temple in augmented reality.
-                </p>
-
                 <ModeSelect
                   label="Weather Mode"
                   value={weatherMode}
@@ -217,23 +217,14 @@ export default function ArExperience() {
                   "
                 >
                   {phase === 'starting' ? (
-                    <>
-                      <Loader2 size={17} className="animate-spin" />
-                      <span>Starting AR…</span>
-                    </>
+                    <Loader2 size={18} className="animate-spin" aria-label="Starting AR" />
                   ) : (
                     <>
                       <Camera size={17} />
-                      <span>Tap to Begin AR</span>
+                      <span>Start AR</span>
                     </>
                   )}
                 </button>
-
-                {statusMsg && (
-                  <p className="mt-3 text-xs text-[#ffd9b0]" role="status" aria-live="polite">
-                    {statusMsg}
-                  </p>
-                )}
               </>
             )}
 

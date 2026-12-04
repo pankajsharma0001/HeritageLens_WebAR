@@ -401,11 +401,12 @@ export class TourNavigation {
     this.walkEngine = this._resolveEngine(cfg.walk.engine);
 
     this._keys = new Set();
+    this._stickInput = new THREE.Vector2();
     this._raycaster = new THREE.Raycaster();
     this._ndc = new THREE.Vector2();
     this._markers = [];
     this._buildMarkers(cfg.waypoints);
-    this.joystick = new Joystick(cfg.walk.joystickSize, (x, y) => this.joyWalk.setInput(x, y));
+    this.joystick = new Joystick(cfg.walk.joystickSize, (x, y) => this._stickInput.set(x, y));
 
     this._bindTap();
     this._bindKeys();
@@ -476,15 +477,23 @@ export class TourNavigation {
 
   _bindKeys() {
     this._onKeyDown = (e) => {
+      // Never hijack keyboard input while the user is typing in the guide chat
+      const tag = e.target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || e.target?.isContentEditable) return;
       const k = e.key.toLowerCase();
       if (this.mode === 'waypoint') {
         if (e.key === 'ArrowRight') this.move.goToNext();
         else if (e.key === 'ArrowLeft') this.move.goToPrev();
-      } else this._keys.add(k);
+      } else {
+        if (k.startsWith('arrow')) e.preventDefault();
+        this._keys.add(k);
+      }
     };
     this._onKeyUp = (e) => this._keys.delete(e.key.toLowerCase());
+    this._onBlur = () => this._keys.clear();
     window.addEventListener('keydown', this._onKeyDown);
     window.addEventListener('keyup', this._onKeyUp);
+    window.addEventListener('blur', this._onBlur);
   }
 
   _keyboardWalkInput() {
@@ -507,6 +516,8 @@ export class TourNavigation {
     else { this.move.position.copy(this.camera.position); this.move._t = 1; }
     this.mode = mode;
     this._keys.clear();
+    this._stickInput.set(0, 0);
+    this.joyWalk.setInput(0, 0);
     this._applyModeVisibility();
     return this.mode;
   }
@@ -516,7 +527,7 @@ export class TourNavigation {
   goToNext() { this.move.goToNext(); }
   currentName() {
     if (this.mode !== 'walk') return this.move.currentName();
-    return this.walkEngine === 'step' ? `Walking · ${this.stepWalk.stepCount} steps` : 'Walking';
+    return 'Walking';
   }
 
   update(dt) {
@@ -525,7 +536,7 @@ export class TourNavigation {
       const walker = this._activeWalker();
       if (walker === this.joyWalk) {
         const kb = this._keyboardWalkInput();
-        if (kb.fwd || kb.str) this.joyWalk.setInput(kb.str, kb.fwd);
+        this.joyWalk.setInput(this._stickInput.x + kb.str, this._stickInput.y + kb.fwd);
       } else if (walker === this.stepWalk) {
         this.stepWalk.setDirectionalContext(this.look.quaternion, this.look.isTilt());
       }
@@ -552,6 +563,7 @@ export class TourNavigation {
     this._teardownTap && this._teardownTap();
     if (this._onKeyDown) window.removeEventListener('keydown', this._onKeyDown);
     if (this._onKeyUp) window.removeEventListener('keyup', this._onKeyUp);
+    if (this._onBlur) window.removeEventListener('blur', this._onBlur);
     this._markers.forEach((m) => { this.scene.remove(m); m.material.dispose(); });
     this._ringGeo && this._ringGeo.dispose();
   }

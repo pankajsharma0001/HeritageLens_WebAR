@@ -28,63 +28,48 @@ function SectionDot() {
 export default function HowItWorks() {
   return (
     <section
-      className="bg-cream py-20 px-6"
+      className="bg-cream py-16 px-6"
       aria-labelledby="how-it-works-heading"
     >
       <div className="max-w-4xl mx-auto">
-
-        {/* ── Heading ── */}
-        <div className="text-center mb-14">
+        <div className="text-center mb-12">
           <h2
             id="how-it-works-heading"
             className="font-serif text-3xl sm:text-4xl text-ink font-semibold mb-2"
           >
-            Seamless Cultural Immersion
+            How It Works
           </h2>
           <SectionDot />
-          <p className="text-muted text-sm sm:text-base mt-3">
-            Simple steps to bridge centuries of tradition with modern innovation.
-          </p>
         </div>
 
-        {/* ── Steps grid ── */}
-        <ol className="grid grid-cols-1 md:grid-cols-3 gap-10 md:gap-6 relative">
-
-          {/* Horizontal connector line — desktop only */}
+        <ol className="grid grid-cols-1 md:grid-cols-3 gap-8 md:gap-6 relative">
           <div
             aria-hidden="true"
             className="
-              hidden md:block absolute top-5 left-[16.66%] right-[16.66%]
-              h-px bg-brand/15
+              hidden md:block absolute top-6 left-[16.66%] right-[16.66%]
+              h-px bg-brand/20
             "
           />
 
-          {HOW_IT_WORKS_STEPS.map(({ id, icon, title, description }) => {
+          {HOW_IT_WORKS_STEPS.map(({ id, icon, title }) => {
             const Icon = ICON_MAP[icon] ?? Camera
             return (
-              <li key={id} className="flex flex-col items-start md:items-start gap-4">
-                {/* Icon circle */}
+              <li key={id} className="flex flex-col items-center text-center gap-3.5">
                 <div
                   className="
                     relative z-10 flex items-center justify-center
-                    w-11 h-11 rounded-full
-                    bg-cream-dark border border-brand/20
+                    w-12 h-12 rounded-full
+                    bg-cream-dark border border-brand/25
                     text-brand shrink-0
                   "
                   aria-hidden="true"
                 >
-                  <Icon size={20} strokeWidth={1.5} />
+                  <Icon size={21} strokeWidth={1.6} />
                 </div>
 
-                {/* Text */}
-                <div>
-                  <h3 className="font-semibold text-ink text-base mb-1.5">
-                    {id}. {title}
-                  </h3>
-                  <p className="text-muted text-sm leading-relaxed">
-                    {description}
-                  </p>
-                </div>
+                <h3 className="font-serif font-semibold text-ink text-lg">
+                  {id}. {title}
+                </h3>
               </li>
             )
           })}

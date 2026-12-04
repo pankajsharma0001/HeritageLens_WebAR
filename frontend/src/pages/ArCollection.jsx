@@ -12,7 +12,6 @@ export default function ArCollection() {
   return (
     <CollectionGallery
       title={AR_COLLECTION_PAGE_COPY.title}
-      subtitle={AR_COLLECTION_PAGE_COPY.subtitle}
       items={AR_COLLECTION_ITEMS}
       ariaLabel="Augmented reality heritage items"
     />

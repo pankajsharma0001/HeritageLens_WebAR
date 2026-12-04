@@ -9,15 +9,34 @@
  */
 
 import express from 'express'
-import { APP_CONFIG } from '../config/appConfig.js'
 import { TOUR_CONFIG } from '../config/tourConfig.js'
+import { versionAssetUrl } from '../middleware/staticAssets.js'
+import { getVersionedAppConfig } from './config.js'
 
 const router = express.Router()
 
+function getVersionedTourConfig() {
+  return {
+    ...TOUR_CONFIG,
+    life: {
+      ...TOUR_CONFIG.life,
+      pigeons: {
+        ...TOUR_CONFIG.life.pigeons,
+        model: versionAssetUrl(TOUR_CONFIG.life.pigeons.model),
+      },
+    },
+    surroundings: {
+      ...TOUR_CONFIG.surroundings,
+      model: versionAssetUrl(TOUR_CONFIG.surroundings.model),
+    },
+  }
+}
+
 router.get('/', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store')
   res.json({
-    tourConfig: TOUR_CONFIG,
-    appConfig: APP_CONFIG,
+    tourConfig: getVersionedTourConfig(),
+    appConfig: getVersionedAppConfig(),
   })
 })
 

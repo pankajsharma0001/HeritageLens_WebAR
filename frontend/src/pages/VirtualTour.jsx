@@ -11,9 +11,14 @@ import { useNavigate } from 'react-router-dom'
 import { AlertTriangle, ArrowLeft, CloudSun, Compass, Footprints, Loader2 } from 'lucide-react'
 
 import ModeSelect from '@/components/ui/ModeSelect'
+import PigeonGuidePanel from '@/components/tour/PigeonGuidePanel'
 import { tourApi } from '@/services/api'
 import { setTourRuntimeConfig } from '@/tour/runtime-config'
 import { TOUR_MOVE_MODE_OPTIONS, WEATHER_MODE_OPTIONS } from '@/utils/constants'
+import { getPreference, setPreference } from '@/utils/preferences'
+
+const VALID_WEATHER_MODES = WEATHER_MODE_OPTIONS.map((o) => o.value)
+const VALID_MOVE_MODES = TOUR_MOVE_MODE_OPTIONS.map((o) => o.value)
 
 export default function VirtualTour() {
   const navigate = useNavigate()
@@ -22,17 +27,22 @@ export default function VirtualTour() {
 
   const [session, setSession] = useState(null)
   const [phase, setPhase] = useState('loading-config') // 'loading-config' | 'ready' | 'starting' | 'running' | 'error'
-  const [weatherMode, setWeatherMode] = useState('night-rain')
-  const [moveMode, setMoveMode] = useState('waypoint')
-  const [statusMsg, setStatusMsg] = useState('')
+  const [weatherMode, setWeatherMode] = useState(() =>
+    getPreference('tour.weatherMode', 'night-rain', VALID_WEATHER_MODES),
+  )
+  const [moveMode, setMoveMode] = useState(() =>
+    getPreference('tour.moveMode', 'waypoint', VALID_MOVE_MODES),
+  )
+  const [waypointIndex, setWaypointIndex] = useState(0)
+  const [guideTapSignal, setGuideTapSignal] = useState(0)
   const [errorMsg, setErrorMsg] = useState('')
 
   function applySessionDefaults(data) {
     setSession(data)
-    const initialWeather = data?.tourConfig?.scene?.mode || data?.appConfig?.environment?.mode || 'night-rain'
-    const initialMove = data?.tourConfig?.move?.mode || 'waypoint'
-    setWeatherMode(initialWeather)
-    setMoveMode(initialMove)
+    const serverWeather = data?.tourConfig?.scene?.mode || data?.appConfig?.environment?.mode || 'night-rain'
+    const serverMove = data?.tourConfig?.move?.mode || 'waypoint'
+    setWeatherMode(getPreference('tour.weatherMode', serverWeather, VALID_WEATHER_MODES))
+    setMoveMode(getPreference('tour.moveMode', serverMove, VALID_MOVE_MODES))
   }
 
   function loadTourSession() {
@@ -83,6 +93,7 @@ export default function VirtualTour() {
 
   function handleWeatherChange(nextMode) {
     setWeatherMode(nextMode)
+    setPreference('tour.weatherMode', nextMode)
     if (session?.tourConfig?.scene) {
       session.tourConfig.scene.mode = nextMode
     }
@@ -91,6 +102,7 @@ export default function VirtualTour() {
 
   function handleMoveModeChange(nextMode) {
     setMoveMode(nextMode)
+    setPreference('tour.moveMode', nextMode)
     if (session?.tourConfig?.move) {
       session.tourConfig.move.mode = nextMode
     }
@@ -101,7 +113,6 @@ export default function VirtualTour() {
     if (!session || !rootRef.current || phase === 'starting') return
     setPhase('starting')
     setErrorMsg('')
-    setStatusMsg('Loading 3D temple & environment…')
 
     try {
       const configuredSession = {
@@ -116,7 +127,12 @@ export default function VirtualTour() {
       const { TourController } = await import('@/tour/tour-controller')
 
       const ctrl = new TourController(rootRef.current, {
-        onMoveModeChange: (nextMode) => setMoveMode(nextMode),
+        onMoveModeChange: (nextMode) => {
+          setMoveMode(nextMode)
+          setPreference('tour.moveMode', nextMode)
+        },
+        onWaypointChange: (idx) => setWaypointIndex(idx),
+        onGuideTap: () => setGuideTapSignal((n) => n + 1),
         onExit: () => {
           ctrl.dispose()
           controllerRef.current = null
@@ -133,12 +149,10 @@ export default function VirtualTour() {
       ctrl.start()
 
       setPhase('running')
-      setStatusMsg('')
     } catch (err) {
       console.error('[VirtualTour] failed to start:', err)
       setErrorMsg(err?.message || 'Could not start the virtual tour.')
       setPhase('error')
-      setStatusMsg('')
     }
   }
 
@@ -155,26 +169,37 @@ export default function VirtualTour() {
       {/* Three.js tour renderer mounts into this container */}
       <div ref={rootRef} id="tour-root" className="fixed inset-0 overflow-hidden bg-black" />
 
-      {/* Live Weather + Navigation Mode dropdowns while Tour is running */}
+      {/* Live Weather + Navigation Mode dropdowns + Pari Guide while Tour is running */}
       {phase === 'running' && (
-        <div className="fixed top-12 left-3 sm:top-4 sm:left-4 z-30 flex flex-wrap items-center gap-2 max-w-[calc(100vw-1.5rem)]">
-          <ModeSelect
-            compact
-            label="Weather Mode"
-            value={weatherMode}
-            options={WEATHER_MODE_OPTIONS}
-            onChange={handleWeatherChange}
-            icon={CloudSun}
+        <>
+          <div className="fixed top-12 left-3 sm:top-4 sm:left-4 z-30 flex flex-wrap items-center gap-2 max-w-[calc(100vw-1.5rem)]">
+            <ModeSelect
+              compact
+              label="Weather Mode"
+              value={weatherMode}
+              options={WEATHER_MODE_OPTIONS}
+              onChange={handleWeatherChange}
+              icon={CloudSun}
+            />
+            <ModeSelect
+              compact
+              label="Navigation Mode"
+              value={moveMode}
+              options={TOUR_MOVE_MODE_OPTIONS}
+              onChange={handleMoveModeChange}
+              icon={Footprints}
+            />
+          </div>
+
+          <PigeonGuidePanel
+            controllerRef={controllerRef}
+            weatherMode={weatherMode}
+            waypointIndex={waypointIndex}
+            tapSignal={guideTapSignal}
+            onWeatherChange={handleWeatherChange}
+            onMoveModeChange={handleMoveModeChange}
           />
-          <ModeSelect
-            compact
-            label="Navigation Mode"
-            value={moveMode}
-            options={TOUR_MOVE_MODE_OPTIONS}
-            onChange={handleMoveModeChange}
-            icon={Footprints}
-          />
-        </div>
+        </>
       )}
 
       {/* Pre-start / loading / error overlay */}
@@ -195,23 +220,17 @@ export default function VirtualTour() {
           </button>
 
           <div className="w-full max-w-sm text-center rounded-2xl bg-[#120e0a]/90 border border-brand/35 p-7 backdrop-blur-md shadow-2xl">
-            <h1 className="font-serif text-3xl text-brand mb-1">Virtual Tour</h1>
-            <p className="text-sm text-[#f5efe6]/80 mb-4">Krishna Mandir · Patan Durbar Square</p>
+            <h1 className="font-serif text-3xl text-brand mb-6">Krishna Mandir</h1>
 
             {phase === 'loading-config' && (
-              <div className="flex items-center justify-center gap-2.5 py-4 text-sm text-[#f5efe6]/80">
-                <Loader2 size={18} className="animate-spin text-brand" />
-                <span>Connecting to Virtual Tour API…</span>
+              <div className="flex items-center justify-center py-4">
+                <Loader2 size={22} className="animate-spin text-brand" aria-label="Loading" />
               </div>
             )}
 
             {(phase === 'ready' || phase === 'starting') && (
               <>
-                <p className="text-xs text-[#f5efe6]/75 leading-relaxed mb-5">
-                  Walk freely around Krishna Mandir in 3D with live weather, spatial audio, and Patan Durbar Square surroundings.
-                </p>
-
-                <div className="space-y-3.5 mb-5">
+                <div className="space-y-3 mb-5">
                   <ModeSelect
                     label="Weather Mode"
                     value={weatherMode}
@@ -244,10 +263,7 @@ export default function VirtualTour() {
                   "
                 >
                   {phase === 'starting' ? (
-                    <>
-                      <Loader2 size={17} className="animate-spin" />
-                      <span>Entering Virtual Tour…</span>
-                    </>
+                    <Loader2 size={18} className="animate-spin" aria-label="Loading" />
                   ) : (
                     <>
                       <Compass size={17} />
@@ -255,12 +271,6 @@ export default function VirtualTour() {
                     </>
                   )}
                 </button>
-
-                {statusMsg && (
-                  <p className="mt-3 text-xs text-[#ffd9b0]" role="status" aria-live="polite">
-                    {statusMsg}
-                  </p>
-                )}
               </>
             )}
 

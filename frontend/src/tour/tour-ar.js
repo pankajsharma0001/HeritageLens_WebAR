@@ -70,6 +70,7 @@ export class ARWalk {
     c.nav.joystick.hide();
     c.nav._markers.forEach((m) => { m.visible = false; });
     if (c.life) c.life.setVisible(false); // don't float pigeons/people in your real room
+    if (c.guide) c.guide.setVisible(false);
     if (c.surroundings) c.surroundings.setVisible(false); // [SURROUNDINGS] hide virtual-coord temples in real-room AR
     if (c.env) c.env.setVisible(false); // [WEATHER] hide virtual sky/ground/rain — real world shows through
 
@@ -132,6 +133,7 @@ export class ARWalk {
     }
     c.nav._applyModeVisibility();
     if (c.life) c.life.setVisible(true);
+    if (c.guide) c.guide.setVisible(true);
     if (c.surroundings) c.surroundings.setVisible(true); // [SURROUNDINGS] restore on AR exit
     if (c.env) c.env.setVisible(true); // [WEATHER] restore virtual sky/ground/rain on AR exit
     this.session = null;

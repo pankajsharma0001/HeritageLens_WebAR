@@ -21,7 +21,7 @@ export default function Footer() {
       {/* ── Main footer row ── */}
       <div className="max-w-6xl mx-auto px-6 py-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
 
-        {/* Logo + tagline */}
+        {/* Logo */}
         <div className="flex items-center gap-2">
           <svg
             width="16" height="16" viewBox="0 0 24 24" fill="none"
@@ -37,12 +37,7 @@ export default function Footer() {
               fill="currentColor" opacity=".5"
             />
           </svg>
-          <div>
-            <span className="font-serif font-semibold text-sm text-ink">{APP_NAME}</span>
-            <p className="text-xs text-muted mt-0.5">
-              No Application Required. Compatible with modern browsers (Safari, Chrome, Edge)
-            </p>
-          </div>
+          <span className="font-serif font-semibold text-sm text-ink">{APP_NAME}</span>
         </div>
 
         {/* Social / share icons */}
@@ -63,8 +58,7 @@ export default function Footer() {
       <div className="border-t border-brand/10">
         <div className="max-w-6xl mx-auto px-6 py-3 flex flex-col sm:flex-row items-center justify-between gap-2">
           <p className="text-[0.7rem] text-muted text-center sm:text-left">
-            © {new Date().getFullYear()} Heritage AR. All rights reserved.
-            Built with respect for Nepalese cultural heritage.
+            © {new Date().getFullYear()} {APP_NAME}
           </p>
           <div className="flex items-center gap-4">
             {POLICY_LINKS.map(({ label, href }) => (

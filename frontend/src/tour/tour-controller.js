@@ -30,14 +30,22 @@ import { weatherApi } from '@/services/api';
 import { SpatialAudio } from '@/ar/spatial-audio';
 import { ARWalk } from './tour-ar.js';
 import { TourLife } from './tour-life.js';
+import { PigeonGuide } from './pigeon-guide.js';
 import { TourSurroundings } from './tour-surroundings.js'; // [SURROUNDINGS]
 import { TourEnvironment } from './tour-environment.js';   // [WEATHER] procedural sky/ground/rain (matches WebAR)
+import { buildBatchedStaticGroup, loadCachedGLTF } from './model-cache.js';
 
 export class TourController {
-  constructor(container, { onExit, onMoveModeChange } = {}) {
+  constructor(container, { onExit, onMoveModeChange, onGuideTap, onGuideStatus, onWaypointChange } = {}) {
     this.container = container;
     this._onExit = onExit || null;
     this._onMoveModeChange = onMoveModeChange || null;
+    this._onGuideTap = onGuideTap || null;
+    this._onGuideStatus = onGuideStatus || null;
+    this._onWaypointChange = onWaypointChange || null;
+    this._lastWaypointIdx = -1;
+    this._lastBadgeText = '';
+    this._pausedHidden = false;
     this.renderer = null;
     this.scene = null;
     this.camera = null;
@@ -64,15 +72,18 @@ export class TourController {
 
   async init() {
     this._tier = this._detectTier();
-    // On-screen FPS/quality readout when the URL has ?hud (e.g. ?mode=tour&hud) —
-    // lets you watch performance + the governor adapt on a real phone, no edits.
-    try { this._hudOn = new URLSearchParams(location.search).has('hud'); } catch (_) { this._hudOn = false; }
-    const q = CONFIG.quality;
-    this._prMax = (q.maxPixelRatio && q.maxPixelRatio[this._tier]) || 2;
-    this._prMin = (q.minPixelRatio && q.minPixelRatio[this._tier]) || 1;
-    this._pr = Math.min(this._prMax, window.devicePixelRatio || 1);
+    try { this._hudOn = new URLSearchParams(location.search).has('hud'); } catch { this._hudOn = false; }
 
     this._buildRenderer();
+    // Refine tier using actual WebGL GPU renderer string (catches budget mobile Mali/Adreno/software GPUs)
+    this._refineTierFromGPU();
+
+    const q = CONFIG.quality;
+    this._prMax = (q.maxPixelRatio && q.maxPixelRatio[this._tier]) || (this._tier === 'low' ? 1.0 : this._tier === 'mid' ? 1.4 : 1.75);
+    this._prMin = (q.minPixelRatio && q.minPixelRatio[this._tier]) || (this._tier === 'low' ? 0.65 : 0.75);
+    this._pr = Math.min(this._prMax, window.devicePixelRatio || 1);
+    this.renderer.setPixelRatio(this._pr);
+
     this._buildScene();
     this._buildLights();
 
@@ -122,6 +133,26 @@ export class TourController {
       this.life.spawn();
     }
 
+    // Interactive companion pigeon tour guide ("Pari") — stays beside the viewer,
+    // leads between viewpoints, reacts to taps/grains, and answers questions.
+    const guideOn = new URLSearchParams(location.search).get('guide') !== '0';
+    if (guideOn) {
+      this.guide = new PigeonGuide(
+        this.scene,
+        this.camera,
+        this.renderer.domElement,
+        TOUR_CONFIG.life,
+        {
+          onTap: () => this._onGuideTap?.(),
+          onStateChange: (status) => this._onGuideStatus?.(status),
+        },
+      );
+      if (this._pendingAnchorListener) {
+        this.guide.setAnchorListener(this._pendingAnchorListener);
+      }
+      this.guide.spawn();
+    }
+
     // [SURROUNDINGS] Optional surrounding temples — tour-only, isolated in
     // tour-surroundings.js. Gated by config + ?surroundings=0. spawn() is async
     // and intentionally NOT awaited so a slow model never delays tour start.
@@ -149,29 +180,33 @@ export class TourController {
     console.info(`[tour] ready · tier=${this._tier} pixelRatio ${this._prMin}..${this._prMax}`);
   }
 
-  /** Hidden tab / minimised browser → stop all audio and suspend the context. */
+  /** Hidden tab / minimised browser → pause RAF rendering & suspend Web Audio. */
   _pauseForHidden() {
+    this._pausedHidden = true;
+    if (this._raf) { cancelAnimationFrame(this._raf); this._raf = 0; }
     if (!this.audio) return;
     try {
-      this.audio.mute();        // fade the temple ambience
-      this.audio.stopRain();    // pause the rain bed
-      this.audio.stopNight();   // pause the night ambience
-      this.audio.stopThunder(); // cut any in-flight thunder
-    } catch (_) {}
-    // Suspend the whole Web Audio graph so nothing keeps playing while hidden.
+      this.audio.mute();
+      this.audio.stopRain();
+      this.audio.stopNight();
+      this.audio.stopThunder();
+    } catch { /* ignore */ }
     try {
       if (this.audio.ctx && this.audio.ctx.state === 'running') this.audio.ctx.suspend();
-    } catch (_) {}
+    } catch { /* ignore */ }
   }
 
-  /** Tab visible again → resume the context; _tick re-applies the right ambience. */
+  /** Tab visible again → resume render loop & audio context cleanly. */
   _resumeFromHidden() {
+    this._pausedHidden = false;
+    if (this._running && !this._raf) {
+      this._clock.getDelta(); // drop elapsed hidden time so animations don't jump
+      this._scheduleLoop();
+    }
     if (!this.audio) return;
     try {
       if (this.audio.ctx && this.audio.ctx.state === 'suspended') this.audio.ctx.resume();
-    } catch (_) {}
-    // The render loop resumes on its own (requestAnimationFrame), and the next
-    // env.update() restarts the correct ambience/rain for the active mode.
+    } catch { /* ignore */ }
   }
 
   /** Must run inside the launch tap so audio + iOS motion sensors can unlock. */
@@ -190,6 +225,15 @@ export class TourController {
 
   _applyWalkVisibility() { if (this.nav) this.nav._applyModeVisibility(); }
 
+  _scheduleLoop() {
+    const loop = () => {
+      if (!this._running || this._pausedHidden) return;
+      this._raf = requestAnimationFrame(loop);
+      this._tick();
+    };
+    this._raf = requestAnimationFrame(loop);
+  }
+
   start() {
     if (this._running) return;
     this._running = true;
@@ -204,12 +248,7 @@ export class TourController {
       }
     }
 
-    const loop = () => {
-      if (!this._running) return;
-      this._raf = requestAnimationFrame(loop);
-      this._tick();
-    };
-    this._raf = requestAnimationFrame(loop);
+    this._scheduleLoop();
   }
 
   stop() {
@@ -221,34 +260,51 @@ export class TourController {
   /* ===================================================================== Build */
 
   _detectTier() {
-    // Self-contained mirror of ar-controller's optimistic tiering, so the tour
-    // has zero dependency on that file (stays independently removable).
     const q = CONFIG.quality || {};
     let tier = q.tier || 'auto';
     const forced = new URLSearchParams(location.search).get('tier');
-    if (forced) tier = forced;
+    if (forced) return forced;
     if (tier === 'auto') {
       const mem = navigator.deviceMemory;
       const cores = navigator.hardwareConcurrency || 4;
-      if ((mem && mem <= 2) || cores <= 3) tier = 'low';
+      const saveData = navigator.connection?.saveData;
+      if (saveData || (mem && mem <= 3) || cores <= 4) tier = 'low';
       else if ((mem && mem >= 8) || cores >= 8) tier = 'high';
       else tier = 'mid';
     }
     return tier;
   }
 
+  _refineTierFromGPU() {
+    if (new URLSearchParams(location.search).get('tier')) return;
+    try {
+      const gl = this.renderer.getContext();
+      const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+      const gpu = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '') : '';
+      const maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE) || 4096;
+      if (
+        maxTex <= 2048
+        || /mali-(t|g3|g5|g6)|adreno.*(3\d\d|4\d\d|5\d\d|61\d)|powervr|swiftshader|llvmpipe|intel\(r\) hd graphics [2-5]/i.test(gpu)
+      ) {
+        this._tier = 'low';
+      }
+    } catch { /* ignore */ }
+  }
+
   _buildRenderer() {
+    const isLow = this._tier === 'low';
     const renderer = new THREE.WebGLRenderer({
-      antialias: this._tier !== 'low',
+      antialias: !isLow,
+      stencil: false,
+      depth: true,
+      precision: isLow ? 'mediump' : 'highp',
       powerPreference: 'high-performance',
-      alpha: true, // transparent framebuffer so the AR-walk path can show the camera feed
+      alpha: true,
     });
     renderer.setSize(window.innerWidth, window.innerHeight);
     renderer.setPixelRatio(this._pr);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    // Initial exposure; immediately overridden by the environment's per-preset
-    // exposure (day/dawn/night) in TourEnvironment.applyStyle, matching WebAR.
     renderer.toneMappingExposure = 0.95;
     this.container.appendChild(renderer.domElement);
     this.renderer = renderer;
@@ -267,11 +323,12 @@ export class TourController {
       this.scene.fog = new THREE.Fog(horizon, TOUR_CONFIG.scene.templeHeight * 6, TOUR_CONFIG.camera.far * 0.9);
     }
 
-    // Soft image-based lighting so the carved stone reads with depth (one-time,
-    // cheap at runtime). RoomEnvironment gives a neutral studio-like fill.
-    const pmrem = new THREE.PMREMGenerator(this.renderer);
-    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    pmrem.dispose();
+    // Skip expensive PMREM environment cubemap on low-end GPUs (replaced by richer hemisphere fill)
+    if (this._tier !== 'low') {
+      const pmrem = new THREE.PMREMGenerator(this.renderer);
+      this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+      pmrem.dispose();
+    }
   }
 
   _buildLights() {
@@ -280,33 +337,40 @@ export class TourController {
     this.sun = new THREE.DirectionalLight(new THREE.Color(p.lightColor || '#fff7e6'), p.lightIntensity ?? 1.3);
     const d = p.lightDir || [0.35, 0.55, 0.4];
     this.sun.position.set(d[0], Math.max(0.1, d[1]), d[2]).multiplyScalar(50);
-    this.hemi = new THREE.HemisphereLight(0xbfd4ff, 0x4a3f35, 0.35);
+    // Slightly stronger cheap hemisphere fill on low tier to compensate for skipped PMREM IBL
+    this.hemi = new THREE.HemisphereLight(0xbfd4ff, 0x4a3f35, this._tier === 'low' ? 0.65 : 0.35);
     this.scene.add(this.ambient, this.sun, this.hemi);
   }
 
   async _loadTemple() {
-    const loader = new GLTFLoader();
-    const gltf = await loader.loadAsync(CONFIG.assets.model);
-    const model = gltf.scene;
+    const gltf = await loadCachedGLTF(GLTFLoader, CONFIG.assets.model);
+    const { group: batched, originalDraws, batchedDraws } = buildBatchedStaticGroup(
+      THREE,
+      gltf.scene,
+      { lowTier: this._tier === 'low' },
+    );
 
-    // Auto-fit: recentre on origin, drop base to y=0, scale largest dim → templeHeight.
-    const box = new THREE.Box3().setFromObject(model);
+    const box = new THREE.Box3().setFromObject(batched);
     const size = new THREE.Vector3(); box.getSize(size);
     const center = new THREE.Vector3(); box.getCenter(center);
     const maxDim = Math.max(size.x, size.y, size.z) || 1;
     const scale = TOUR_CONFIG.scene.templeHeight / maxDim;
 
     const group = new THREE.Group();
-    model.position.sub(center);              // centre on origin
-    model.position.y += size.y / 2;          // base to y=0 (pre-scale)
-    group.add(model);
+    batched.position.sub(center);
+    batched.position.y += size.y / 2;
+    batched.matrixAutoUpdate = false;
+    batched.updateMatrix();
+    group.add(batched);
     group.scale.setScalar(scale);
     group.rotation.y = (TOUR_CONFIG.scene.modelYawDeg || 0) * Math.PI / 180;
+    group.matrixAutoUpdate = false;
+    group.updateMatrix();
     this.scene.add(group);
     this._temple = group;
 
-    // World-space centre for audio distance (mid-height of the temple).
     this._templeCenter.set(0, TOUR_CONFIG.scene.templeHeight * 0.5, 0);
+    console.info(`[tour] temple batched: ${originalDraws} → ${batchedDraws} draw calls (tier=${this._tier})`);
   }
 
   // [WEATHER] Live weather → environment (only in 'realtime' mode, like WebAR).
@@ -346,7 +410,7 @@ export class TourController {
 
     const badge = document.createElement('div');
     badge.className = 'hl-tour-badge';
-    badge.innerHTML = `<b>Virtual Tour</b> · ${this.nav.currentName()}`;
+    badge.textContent = this.nav.currentName();
     document.body.appendChild(badge);
     this._badge = badge;
 
@@ -355,12 +419,12 @@ export class TourController {
 
     const nextBtn = document.createElement('button');
     this._nextBtn = nextBtn;
-    nextBtn.textContent = 'Next viewpoint ›';
+    nextBtn.textContent = 'Next ›';
     nextBtn.style.display = this.nav.mode === 'walk' ? 'none' : '';
     nextBtn.addEventListener('click', () => { this.nav.goToNext(); this._refreshBadge(); });
 
     const lookBtn = document.createElement('button');
-    lookBtn.textContent = 'Look: Drag';
+    lookBtn.textContent = 'Drag';
     this._lookBtn = lookBtn;
     lookBtn.addEventListener('click', async () => {
       if (this.nav.isTilt()) { this.nav.look.disableTilt(); this._setLookLabel('Drag'); }
@@ -396,8 +460,15 @@ export class TourController {
     this._exit = exit;
   }
 
-  _refreshBadge() { if (this._badge) this._badge.innerHTML = `<b>Virtual Tour</b> · ${this.nav.currentName()}`; }
-  _setLookLabel(kind) { if (this._lookBtn) this._lookBtn.textContent = `Look: ${kind}`; }
+  _refreshBadge() {
+    if (!this._badge) return;
+    const next = this.nav.currentName();
+    if (next !== this._lastBadgeText) {
+      this._lastBadgeText = next;
+      this._badge.textContent = next;
+    }
+  }
+  _setLookLabel(kind) { if (this._lookBtn) this._lookBtn.textContent = kind; }
   _flash(msg) {
     if (!this._badge) return;
     const prev = this._badge.innerHTML;
@@ -417,12 +488,18 @@ export class TourController {
     const obstacles = this.surroundings ? this.surroundings.getObstacles() : null;
     if (this.nav) this.nav.obstacles = obstacles || [];
     if (this.life) this.life.obstacles = obstacles || [];
+    if (this.guide) this.guide.obstacles = obstacles || [];
 
     this.nav.update(dt);
     this._refreshBadge();
+    if (this.nav && this.nav.move.index !== this._lastWaypointIdx) {
+      this._lastWaypointIdx = this.nav.move.index;
+      this._onWaypointChange?.(this._lastWaypointIdx);
+    }
 
     // Living scene (pigeons/people) — flee/stroll relative to the viewer.
     if (this.life) this.life.update(dt, this.camera.position);
+    if (this.guide) this.guide.update(dt);
 
     // Audio: move the emitter to the temple's position IN CAMERA SPACE (the
     // SpatialAudio listener sits at the origin), so distance attenuation tracks
@@ -580,6 +657,40 @@ export class TourController {
     this._onMoveModeChange?.(this.nav.mode);
   }
 
+  /**
+   * Glide to a named/indexed viewpoint (switching to waypoint mode if needed)
+   * and send Pari flying ahead to lead the viewer there.
+   */
+  goToWaypoint(index) {
+    if (!this.nav) return;
+    const list = TOUR_CONFIG.move?.waypoints || [];
+    if (!list.length) return;
+    const safeIdx = ((index % list.length) + list.length) % list.length;
+    if (this.nav.mode !== 'waypoint') {
+      this.setMoveMode('waypoint');
+    }
+    this.nav.move.goTo(safeIdx);
+    this._refreshBadge();
+    const wp = list[safeIdx];
+    if (this.guide && wp) {
+      this.guide.guideToWaypoint(wp.position, wp.name);
+    }
+  }
+
+  getCurrentWaypointIndex() {
+    return this.nav ? this.nav.move.index : 0;
+  }
+
+  guideFeed() { this.guide?.feed(); }
+  guideCome() { this.guide?.comeToViewer(); }
+  guideReact(mood) { this.guide?.react(mood); }
+  guideSetFollow(enabled) { this.guide?.setFollow(enabled); }
+  guideSetSound(enabled) { this.guide?.setSound(enabled); }
+  setGuideAnchorListener(fn) {
+    this._pendingAnchorListener = fn;
+    this.guide?.setAnchorListener(fn);
+  }
+
   /* =================================================================== Cleanup */
 
   dispose() {
@@ -588,6 +699,7 @@ export class TourController {
     if (this._onVisibility) document.removeEventListener('visibilitychange', this._onVisibility);
     if (this.nav) this.nav.dispose();
     if (this.life) this.life.dispose();
+    if (this.guide) this.guide.dispose();
     if (this.surroundings) this.surroundings.dispose(); // [SURROUNDINGS]
     if (this.env) this.env.dispose();                   // [WEATHER]
     if (this.audio) { try { this.audio.dispose(); } catch (_) {} }
