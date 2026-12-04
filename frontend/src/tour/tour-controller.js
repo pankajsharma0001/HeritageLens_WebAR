@@ -31,18 +31,23 @@ import { SpatialAudio } from '@/ar/spatial-audio';
 import { ARWalk } from './tour-ar.js';
 import { TourLife } from './tour-life.js';
 import { PigeonGuide } from './pigeon-guide.js';
+import { PigeonAudio } from './pigeon-audio.js';
 import { TourSurroundings } from './tour-surroundings.js'; // [SURROUNDINGS]
 import { TourEnvironment } from './tour-environment.js';   // [WEATHER] procedural sky/ground/rain (matches WebAR)
+import { TourHotspots } from './tour-hotspots.js';
+import { EvalTelemetry } from '@/utils/eval-telemetry';
 import { buildBatchedStaticGroup, loadCachedGLTF } from './model-cache.js';
 
 export class TourController {
-  constructor(container, { onExit, onMoveModeChange, onGuideTap, onGuideStatus, onWaypointChange } = {}) {
+  constructor(container, { onExit, onMoveModeChange, onGuideTap, onGuideStatus, onWaypointChange, onHotspotSelect } = {}) {
     this.container = container;
     this._onExit = onExit || null;
     this._onMoveModeChange = onMoveModeChange || null;
     this._onGuideTap = onGuideTap || null;
     this._onGuideStatus = onGuideStatus || null;
     this._onWaypointChange = onWaypointChange || null;
+    this._onHotspotSelect = onHotspotSelect || null;
+    this.evalTelemetry = new EvalTelemetry('tour');
     this._lastWaypointIdx = -1;
     this._lastBadgeText = '';
     this._pausedHidden = false;
@@ -93,6 +98,7 @@ export class TourController {
       this.audio = new SpatialAudio(CONFIG);
       this.audio.init();
     }
+    this.pigeonAudio = new PigeonAudio(this.audio?.ctx || null);
 
     // [WEATHER] Procedural sky + ground + rain + storm, identical to the WebAR
     // path (reuses CONFIG.environment / CONFIG.quality read-only). Replaces the
@@ -129,7 +135,9 @@ export class TourController {
     const lifeOn = TOUR_CONFIG.life && TOUR_CONFIG.life.enabled
       && new URLSearchParams(location.search).get('life') !== '0';
     if (lifeOn) {
-      this.life = new TourLife(this.scene, this.camera, this.renderer.domElement, TOUR_CONFIG.life, this._tier);
+      this.life = new TourLife(
+        this.scene, this.camera, this.renderer.domElement, TOUR_CONFIG.life, this._tier, this.pigeonAudio,
+      );
       this.life.spawn();
     }
 
@@ -145,12 +153,31 @@ export class TourController {
         {
           onTap: () => this._onGuideTap?.(),
           onStateChange: (status) => this._onGuideStatus?.(status),
+          pigeonAudio: this.pigeonAudio,
         },
       );
       if (this._pendingAnchorListener) {
         this.guide.setAnchorListener(this._pendingAnchorListener);
       }
       this.guide.spawn();
+    }
+
+    // 3D interactive architectural hotspots on Krishna Mandir (Garuda, 3 floors,
+    // Mahabharata & Ramayana friezes, 21 gilded pinnacles).
+    const hotspotsOn = new URLSearchParams(location.search).get('hotspots') !== '0';
+    if (hotspotsOn) {
+      this.hotspots = new TourHotspots(
+        this.scene,
+        this.camera,
+        this.renderer.domElement,
+        TOUR_CONFIG.scene.templeHeight || 12,
+        {
+          onSelect: (item) => {
+            this.guide?.inspectHotspot(item.hoverPos);
+            this._onHotspotSelect?.(item);
+          },
+        },
+      );
     }
 
     // [SURROUNDINGS] Optional surrounding temples — tour-only, isolated in
@@ -184,6 +211,7 @@ export class TourController {
   _pauseForHidden() {
     this._pausedHidden = true;
     if (this._raf) { cancelAnimationFrame(this._raf); this._raf = 0; }
+    if (this.pigeonAudio) this.pigeonAudio.setMuted(true);
     if (!this.audio) return;
     try {
       this.audio.mute();
@@ -199,6 +227,7 @@ export class TourController {
   /** Tab visible again → resume render loop & audio context cleanly. */
   _resumeFromHidden() {
     this._pausedHidden = false;
+    if (this.pigeonAudio) this.pigeonAudio.setMuted(false);
     if (this._running && !this._raf) {
       this._clock.getDelta(); // drop elapsed hidden time so animations don't jump
       this._scheduleLoop();
@@ -212,6 +241,10 @@ export class TourController {
   /** Must run inside the launch tap so audio + iOS motion sensors can unlock. */
   async unlockAudio() {
     if (this.audio) { try { await this.audio.resume(); this.audio.unmute(); } catch (_) {} }
+    if (this.pigeonAudio) {
+      if (this.audio?.ctx) this.pigeonAudio.setContext(this.audio.ctx);
+      await this.pigeonAudio.unlock();
+    }
     if (TOUR_CONFIG.look.tiltEnabled && this.nav) {
       const ok = await this.nav.enableTilt();
       this._setLookLabel(ok ? 'Tilt' : 'Drag');
@@ -498,8 +531,10 @@ export class TourController {
     }
 
     // Living scene (pigeons/people) — flee/stroll relative to the viewer.
+    if (this.pigeonAudio) this.pigeonAudio.updateListener(this.camera, dt);
     if (this.life) this.life.update(dt, this.camera.position);
     if (this.guide) this.guide.update(dt);
+    if (this.hotspots) this.hotspots.update(dt, performance.now() * 0.001);
 
     // Audio: move the emitter to the temple's position IN CAMERA SPACE (the
     // SpatialAudio listener sits at the origin), so distance attenuation tracks
@@ -525,6 +560,13 @@ export class TourController {
     this._governFps();
     if (this._hudOn) this._updateHud();
     this.renderer.render(this.scene, this.camera);
+    this.evalTelemetry?.record(dt, {
+      drawCalls: this.renderer.info.render.calls,
+      triangles: this.renderer.info.render.triangles,
+      dpr: +this._pr.toFixed(2),
+      tier: this._tier,
+      clouds: this.env ? this.env.cloudInfo() : '-',
+    });
   }
 
   /**
@@ -686,6 +728,11 @@ export class TourController {
   guideReact(mood) { this.guide?.react(mood); }
   guideSetFollow(enabled) { this.guide?.setFollow(enabled); }
   guideSetSound(enabled) { this.guide?.setSound(enabled); }
+  focusHotspot(id) {
+    const item = this.hotspots?.focus(id);
+    if (item) this.guide?.inspectHotspot(item.hoverPos);
+    return item;
+  }
   setGuideAnchorListener(fn) {
     this._pendingAnchorListener = fn;
     this.guide?.setAnchorListener(fn);
@@ -700,6 +747,9 @@ export class TourController {
     if (this.nav) this.nav.dispose();
     if (this.life) this.life.dispose();
     if (this.guide) this.guide.dispose();
+    if (this.hotspots) this.hotspots.dispose();
+    if (this.evalTelemetry) this.evalTelemetry.dispose();
+    if (this.pigeonAudio) this.pigeonAudio.dispose();
     if (this.surroundings) this.surroundings.dispose(); // [SURROUNDINGS]
     if (this.env) this.env.dispose();                   // [WEATHER]
     if (this.audio) { try { this.audio.dispose(); } catch (_) {} }

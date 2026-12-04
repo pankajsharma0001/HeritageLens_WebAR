@@ -35,6 +35,7 @@ export default function VirtualTour() {
   )
   const [waypointIndex, setWaypointIndex] = useState(0)
   const [guideTapSignal, setGuideTapSignal] = useState(0)
+  const [hotspotSignal, setHotspotSignal] = useState(null)
   const [errorMsg, setErrorMsg] = useState('')
 
   function applySessionDefaults(data) {
@@ -94,18 +95,12 @@ export default function VirtualTour() {
   function handleWeatherChange(nextMode) {
     setWeatherMode(nextMode)
     setPreference('tour.weatherMode', nextMode)
-    if (session?.tourConfig?.scene) {
-      session.tourConfig.scene.mode = nextMode
-    }
     controllerRef.current?.setWeatherMode(nextMode)
   }
 
   function handleMoveModeChange(nextMode) {
     setMoveMode(nextMode)
     setPreference('tour.moveMode', nextMode)
-    if (session?.tourConfig?.move) {
-      session.tourConfig.move.mode = nextMode
-    }
     controllerRef.current?.setMoveMode(nextMode)
   }
 
@@ -133,6 +128,12 @@ export default function VirtualTour() {
         },
         onWaypointChange: (idx) => setWaypointIndex(idx),
         onGuideTap: () => setGuideTapSignal((n) => n + 1),
+        onHotspotSelect: (item) =>
+          setHotspotSignal((prev) => ({
+            id: item.id,
+            query: item.query,
+            seq: (prev?.seq || 0) + 1,
+          })),
         onExit: () => {
           ctrl.dispose()
           controllerRef.current = null
@@ -196,6 +197,7 @@ export default function VirtualTour() {
             weatherMode={weatherMode}
             waypointIndex={waypointIndex}
             tapSignal={guideTapSignal}
+            hotspotSignal={hotspotSignal}
             onWeatherChange={handleWeatherChange}
             onMoveModeChange={handleMoveModeChange}
           />

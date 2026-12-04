@@ -39,15 +39,17 @@ function angleDelta(a, b) {
 }
 
 export class TourLife {
-  constructor(scene, camera, el, cfg, tier) {
+  constructor(scene, camera, el, cfg, tier, pigeonAudio = null) {
     this.scene = scene;
     this.camera = camera;
     this.el = el;
     this.cfg = cfg;
     this.tier = tier;
+    this._pigeonAudio = pigeonAudio;
     this.pigeons = [];
     this.people = [];
     this._pigeonProto = null; // { scene, clips } shared source for the flock
+    this._ambientCooTimer = 5 + Math.random() * 6;
 
     this._tmp = new THREE.Vector3();
     this._dir = new THREE.Vector3();
@@ -674,6 +676,14 @@ export class TourLife {
           pg.gliding = false;
           pg.glideTimer = 1.6 + Math.random() * 1.8;
           if (pg.mixer) this._play(pg, 'fly');
+          if (this._pigeonAudio) {
+            this._pigeonAudio.playFlockTakeoff({
+              worldPos: pg.group.position,
+              worldVel: pg.vel,
+              camera: this.camera,
+              intensity: 0.95,
+            });
+          }
         }
       } else if (pg.state === 'takeoff') {
         /* ---------------------------------------- Steep wingbeat launch */
@@ -855,6 +865,19 @@ export class TourLife {
             alertLevel,
             lookYaw,
           });
+          if (
+            this._pigeonAudio
+            && !pg.gliding
+            && distSq < 256
+            && (pg.state === 'fly' || pg.state === 'land')
+          ) {
+            this._pigeonAudio.playFlockFlyby({
+              worldPos: pg.group.position,
+              worldVel: pg.vel,
+              camera: this.camera,
+              intensity: pg.state === 'land' ? 0.82 : 0.65,
+            });
+          }
           pg.animAccum = 0;
         }
       } else if (pg.mixer) {
@@ -862,6 +885,27 @@ export class TourLife {
       } else {
         const isAirborne = pg.state === 'takeoff' || pg.state === 'fly' || pg.state === 'land';
         this._updateFallbackProcedural(pg, dt, t, isAirborne, pg.state === 'walk', pg.state === 'peck');
+      }
+    }
+
+    // Subtle ambient courtyard coos from nearby perched pigeons
+    if (this._pigeonAudio && this.pigeons.length > 0) {
+      this._ambientCooTimer -= dt;
+      if (this._ambientCooTimer <= 0) {
+        this._ambientCooTimer = 7 + Math.random() * 7;
+        const nearby = this.pigeons.filter(
+          (pg) => (pg.state === 'idle' || pg.state === 'peck' || pg.state === 'walk')
+            && pg.group.position.distanceToSquared(cameraPos) < 324,
+        );
+        if (nearby.length > 0) {
+          const pick = nearby[(Math.random() * nearby.length) | 0];
+          this._pigeonAudio.playCoo({
+            excited: false,
+            worldPos: pick.group.position,
+            camera: this.camera,
+            isPari: false,
+          });
+        }
       }
     }
 

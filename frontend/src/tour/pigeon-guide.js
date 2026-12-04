@@ -15,6 +15,7 @@
 
 import { loadTourDependencies } from '@/ar/deps';
 import { PigeonAnimator } from './pigeon-animator.js';
+import { PigeonAudio } from './pigeon-audio.js';
 import { loadCachedGLTF } from './model-cache.js';
 
 const { THREE, GLTFLoader, skeletonClone } = await loadTourDependencies();
@@ -27,13 +28,15 @@ function angleDelta(a, b) {
 }
 
 export class PigeonGuide {
-  constructor(scene, camera, el, cfg, { onTap, onStateChange } = {}) {
+  constructor(scene, camera, el, cfg, { onTap, onStateChange, pigeonAudio } = {}) {
     this.scene = scene;
     this.camera = camera;
     this.el = el;
     this.cfg = cfg || {};
     this._onTap = onTap || null;
     this._onStateChange = onStateChange || null;
+    this._pigeonAudio = pigeonAudio || new PigeonAudio();
+    this._ownsAudio = !pigeonAudio;
 
     this.group = null;
     this.animator = null;
@@ -42,8 +45,10 @@ export class PigeonGuide {
     this.soundEnabled = true;
     this.obstacles = [];
 
-    // Companion state machine: 'perch' | 'walk' | 'eat' | 'escort' | 'crouch' | 'fly' | 'land'
+    // Companion state machine: 'perch' | 'walk' | 'eat' | 'escort' | 'inspect' | 'crouch' | 'fly' | 'land'
     this.state = 'perch';
+    this._inspectTarget = new THREE.Vector3();
+    this._inspectTimer = 0;
     this._lastReportedStatus = '';
     this.baseY = 0;
     this.yaw = Math.PI;
@@ -76,7 +81,8 @@ export class PigeonGuide {
     this._halo = null;
     this._groundRing = null;
     this._bell = null;
-    this._audioCtx = null;
+    this._wasAirborne = false;
+    this._idleCooTimer = 10 + Math.random() * 10;
 
     // Scratch math objects
     this._fwd = new THREE.Vector3();
@@ -280,65 +286,13 @@ export class PigeonGuide {
 
   /** Synthesize a gentle, pleasant pigeon coo using Web Audio API. */
   playCoo(excited = false) {
-    if (!this.soundEnabled || typeof window === 'undefined') return;
-    try {
-      const AudioCtx = window.AudioContext || window.webkitAudioContext;
-      if (!AudioCtx) return;
-      if (!this._audioCtx) this._audioCtx = new AudioCtx();
-      if (this._audioCtx.state === 'suspended') {
-        this._audioCtx.resume().catch(() => {});
-      }
-
-      const ctx = this._audioCtx;
-      const now = ctx.currentTime;
-
-      const makeNote = (start, dur, f0, f1, f2, peakGain) => {
-        const osc = ctx.createOscillator();
-        const lfo = ctx.createOscillator();
-        const lfoGain = ctx.createGain();
-        const filter = ctx.createBiquadFilter();
-        const gain = ctx.createGain();
-
-        osc.type = 'triangle';
-        osc.frequency.setValueAtTime(f0, start);
-        osc.frequency.exponentialRampToValueAtTime(f1, start + dur * 0.45);
-        osc.frequency.exponentialRampToValueAtTime(f2, start + dur);
-
-        // Soft pigeon throat purr vibrato (~24 Hz)
-        lfo.type = 'sine';
-        lfo.frequency.setValueAtTime(24, start);
-        lfoGain.gain.setValueAtTime(14, start);
-        lfo.connect(lfoGain);
-        lfoGain.connect(osc.frequency);
-
-        filter.type = 'lowpass';
-        filter.frequency.setValueAtTime(920, start);
-
-        gain.gain.setValueAtTime(0.0001, start);
-        gain.gain.exponentialRampToValueAtTime(peakGain, start + dur * 0.22);
-        gain.gain.exponentialRampToValueAtTime(0.0001, start + dur);
-
-        osc.connect(filter);
-        filter.connect(gain);
-        gain.connect(ctx.destination);
-
-        osc.start(start);
-        lfo.start(start);
-        osc.stop(start + dur + 0.02);
-        lfo.stop(start + dur + 0.02);
-      };
-
-      // Classic soft two-syllable dove/pigeon "coo-cooo"
-      if (excited) {
-        makeNote(now, 0.16, 460, 560, 490, 0.045);
-        makeNote(now + 0.19, 0.28, 480, 590, 440, 0.055);
-      } else {
-        makeNote(now, 0.18, 430, 500, 440, 0.038);
-        makeNote(now + 0.22, 0.30, 440, 515, 400, 0.045);
-      }
-    } catch {
-      // Audio is purely optional enhancement
-    }
+    if (!this.soundEnabled || !this._pigeonAudio) return;
+    this._pigeonAudio.playCoo({
+      excited,
+      worldPos: this.group?.position || null,
+      camera: this.camera,
+      isPari: true,
+    });
   }
 
   /* ------------------------------------------------------ Public actions */
@@ -455,6 +409,17 @@ export class PigeonGuide {
     this._flyTo(spot, 4.2);
     this.playCoo(true);
     this._reportStatus(`Leading to ${stopName || 'next stop'}…`);
+  }
+
+  /** Fly directly beside an architectural hotspot on Krishna Mandir to point it out! */
+  inspectHotspot(hoverPos) {
+    if (!this.ready || !this.group || !hoverPos) return;
+    this._clearGrains();
+    this._inspectTarget.copy(hoverPos);
+    this._inspectTimer = 6.5;
+    this.state = 'inspect';
+    this.playCoo(true);
+    this._reportStatus('Pointing out landmark');
   }
 
   setFollow(enabled) {
@@ -750,6 +715,42 @@ export class PigeonGuide {
       } else {
         this._stillTimer = 0;
       }
+    } else if (this.state === 'inspect') {
+      /* -------------------------------- Hover beside a 3D temple hotspot */
+      this._inspectTimer -= dt;
+      const hoverY = this._inspectTarget.y + Math.sin(t * 3.0) * 0.12;
+      const dx = this._inspectTarget.x - this.group.position.x;
+      const dz = this._inspectTarget.z - this.group.position.z;
+      const dy = hoverY - this.group.position.y;
+      const hDist = Math.hypot(dx, dz);
+
+      const spd = Math.min(11, Math.max(0.8, hDist * 2.6));
+      const targetVx = hDist > 0.08 ? (dx / hDist) * spd : 0;
+      const targetVz = hDist > 0.08 ? (dz / hDist) * spd : 0;
+      const targetVy = Math.max(-3.5, Math.min(5.0, dy * 3.5));
+
+      this.vel.x = damp(this.vel.x, targetVx, 5.5);
+      this.vel.z = damp(this.vel.z, targetVz, 5.5);
+      this.vel.y = damp(this.vel.y, targetVy, 5.0);
+      this.group.position.addScaledVector(this.vel, dt);
+
+      if (hDist > 1.2) {
+        const turnErr = this._turnToward(this.vel.x, this.vel.z, 8.0, dt);
+        this.pitch = damp(this.pitch, Math.max(-0.35, Math.min(0.3, -this.vel.y * 0.08)), 6);
+        this.bank = damp(this.bank, Math.max(-0.45, Math.min(0.45, -turnErr * 0.85)), 6);
+        animState = 'fly';
+      } else {
+        this._turnToward(toCamX, toCamZ, 5.0, dt);
+        this.pitch = damp(this.pitch, -0.16, 6);
+        this.bank = damp(this.bank, 0, 6);
+        animState = 'takeoff';
+        flapBoost = 0.96;
+      }
+
+      if (this._inspectTimer <= 0 || viewerMoving) {
+        this._stillTimer = 0;
+        this.state = 'escort';
+      }
     } else if (this.state === 'walk') {
       this.stateTimer -= dt;
       // Continuously track live companion spot while strolling (unless heading to grains)
@@ -1043,6 +1044,46 @@ export class PigeonGuide {
       swallowAmt,
     });
 
+    // Real-sample spatial flapping & takeoff/landing audio synced to Pari's flight state
+    const isNowAirborne = animState === 'takeoff' || animState === 'fly' || animState === 'land';
+    if (this._pigeonAudio) {
+      if (this.soundEnabled) {
+        if (isNowAirborne && !this._wasAirborne) {
+          this._pigeonAudio.playPariTakeoff({
+            worldPos: this.group.position,
+            worldVel: this.vel,
+            camera: this.camera,
+            landing: false,
+          });
+        } else if (!isNowAirborne && this._wasAirborne) {
+          this._pigeonAudio.playPariTakeoff({
+            worldPos: this.group.position,
+            worldVel: this.vel,
+            camera: this.camera,
+            landing: true,
+          });
+        }
+      }
+      this._pigeonAudio.updatePariFlight({
+        active: this.soundEnabled && isNowAirborne,
+        gliding,
+        intensity: animState === 'takeoff' ? 1.0 : (animState === 'land' ? 0.9 : 0.78),
+        worldPos: this.group.position,
+        worldVel: this.vel,
+        camera: this.camera,
+      });
+
+      // Occasional soft, friendly pigeon coo while Pari is perched calmly beside you
+      if (this.soundEnabled && this.state === 'perch' && this.talkTimer <= 0) {
+        this._idleCooTimer -= dt;
+        if (this._idleCooTimer <= 0) {
+          this._idleCooTimer = 16 + Math.random() * 14;
+          this.playCoo(false);
+        }
+      }
+    }
+    this._wasAirborne = isNowAirborne;
+
     // Subtle visual animations on halo, ground beacon ring, and dangling temple bell
     if (this._halo) {
       const talkPulse = this.talkTimer > 0 ? 0.12 * Math.sin(t * 9) : 0;
@@ -1051,7 +1092,7 @@ export class PigeonGuide {
       this._halo.material.opacity = this.talkTimer > 0 ? 0.92 : 0.55 + Math.sin(t * 2.2) * 0.15;
     }
     if (this._groundRing) {
-      const grounded = this.state !== 'escort' && this.state !== 'fly' && this.state !== 'land';
+      const grounded = this.state !== 'escort' && this.state !== 'inspect' && this.state !== 'fly' && this.state !== 'land';
       this._groundRing.visible = this.group.visible && grounded;
       if (grounded) {
         this._groundRing.position.set(this.group.position.x, 0.04, this.group.position.z);
@@ -1110,8 +1151,8 @@ export class PigeonGuide {
     if (this.group) {
       this.scene.remove(this.group);
     }
-    if (this._audioCtx) {
-      this._audioCtx.close().catch(() => {});
+    if (this._ownsAudio && this._pigeonAudio) {
+      this._pigeonAudio.dispose();
     }
   }
 }

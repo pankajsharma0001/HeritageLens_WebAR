@@ -69,3 +69,16 @@ export const arApi = {
     return { config, weather }
   },
 }
+
+/** POST /api/guide/ask — Grounded bilingual RAG query for Pari the pigeon guide. */
+export const guideApi = {
+  ask: (payload) =>
+    request('/api/guide/ask', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout
+        ? AbortSignal.timeout(2500)
+        : undefined,
+    }),
+}

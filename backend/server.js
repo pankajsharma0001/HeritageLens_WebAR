@@ -39,6 +39,7 @@ import selfsigned from 'selfsigned';
 import weatherRouter           from './routes/weather.js';
 import configRouter            from './routes/config.js';
 import tourRouter              from './routes/tour.js';
+import guideRouter             from './routes/guide.js';
 import { staticAssetsMiddleware } from './middleware/staticAssets.js';
 
 /* ------------------------------------------------------------------ paths */
@@ -64,7 +65,7 @@ const app = express();
 // API works when hit directly from curl, Postman, or a different origin.
 app.use(cors({
   origin: '*',                  // tighten to your prod domain when deploying
-  methods: ['GET', 'HEAD', 'OPTIONS'],
+  methods: ['GET', 'POST', 'HEAD', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Accept'],
 }));
 
@@ -80,6 +81,7 @@ app.use('/assets', staticAssetsMiddleware());
 app.use('/api/weather', weatherRouter);
 app.use('/api/config',  configRouter);
 app.use('/api/tour',    tourRouter);
+app.use('/api/guide',   guideRouter);
 
 // ── API 404 guard ────────────────────────────────────────────────────────────
 // Any /api/* path that didn't match a route returns JSON, not the SPA HTML.

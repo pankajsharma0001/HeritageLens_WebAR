@@ -15,7 +15,9 @@ export const GUIDE_PROFILE = {
   name: 'Pari',
   title: 'Patan Messenger Pigeon · Heritage Guide',
   greeting:
-    'Coo~ Namaste, traveler! I’m Pari, your feathered guide to Krishna Mandir and Patan Durbar Square. Tap me in the courtyard, toss me some grains, ask me anything about this 17th-century stone marvel—or let me fly ahead and lead you around!',
+    'Coo~ Namaste, traveler! I’m Pari, your feathered guide to Krishna Mandir and Patan Durbar Square. Tap me in the courtyard, toss me some grains, ask me anything—or let me fly ahead and lead you around!',
+  greetingNe:
+    'कु–कु~ नमस्ते! म परी हुँ, पाटन दरबार स्क्वायर र कृष्ण मन्दिरको तपाईंको मार्गदर्शक परेवा। मलाई दाना खुवाउनुहोस्, इतिहास सोध्नुहोस्, वा मसँगै अर्को स्थानमा घुम्न जानुहोस्!',
 };
 
 /** Stop-by-stop narrations matching TOUR_CONFIG.move.waypoints (indices 0..4). */
@@ -133,34 +135,46 @@ const KNOWLEDGE_ENTRIES = [
   },
   {
     id: 'architecture',
-    keywords: ['architecture', 'shikhara', 'stone', 'wood', 'brick', 'pinnacle', 'gajur', '21', 'spire', 'roof', 'design', 'octagonal', 'style', 'tall', 'height'],
+    hotspot: 'pinnacles',
+    keywords: ['architecture', 'shikhara', 'stone', 'wood', 'brick', 'pinnacle', 'gajur', '21', 'spire', 'roof', 'design', 'octagonal', 'style', 'tall', 'height', 'गजुर', '२१', 'शिखर', 'वास्तुकला'],
     mood: 'talk',
     response:
       'Most historic temples in Nepal use tiered brick-and-timber pagoda roofs, but Krishna Mandir breaks the mold! Built completely of carved stone, it fuses North Indian Shikhara geometry with Newar proportion and detailing. Its octagonal three-storey structure is crowned by 21 gilded stone pinnacles (gajurs) that gleam at sunrise and catch the moonlight at night.',
+    responseNe:
+      'नेपालका धेरैजसो मन्दिरहरू इँटा र काठको प्यागोडा शैलीमा छन्, तर कृष्ण मन्दिर पूर्ण रूपमा ढुङ्गाले शिखर शैलीमा बनेको छ। यसको तीन तले अष्टकोणीय संरचनामाथि २१ वटा सुनौला गजुरहरू शोभायमान छन्।',
     followUps: ['Tell me about the stone carvings', 'Did it survive the earthquake?', 'Switch to dawn sky'],
   },
   {
     id: 'floors',
-    keywords: ['floor', 'floors', 'storey', 'storeys', 'inside', 'shrine', 'shiva', 'lokeshwor', 'krishna', 'deity', 'god', 'gods', 'buddhist', 'hindu'],
+    hotspot: 'shrine',
+    keywords: ['floor', 'floors', 'storey', 'storeys', 'inside', 'shrine', 'shiva', 'lokeshwor', 'krishna', 'deity', 'god', 'gods', 'buddhist', 'hindu', 'तला', 'भित्र', 'शिव', 'लोकेश्वर'],
     mood: 'talk',
     response:
       'Each of the temple’s three storeys holds a distinct sanctuary: the 1st floor enshrines Lord Krishna flanked by Radha and Rukmini; the 2nd floor holds a sacred Shiva Lingam; and the 3rd floor is dedicated to Lokeshwor (Avalokiteshvara). Together, those three levels celebrate the harmonious blend of Hinduism and Buddhism unique to the Kathmandu Valley.',
+    responseNe:
+      'मन्दिरका तीनै तलामा विशेष धार्मिक महत्त्व छ: पहिलो तलामा राधा–रुक्मिणीसहित श्रीकृष्ण, दोस्रो तलामा शिवलिङ्ग र तेस्रो तलामा लोकेश्वर (अवलोकितेश्वर) विराजमान छन्।',
     followUps: ['What are the beam carvings?', 'Tell me about the Garuda pillar', 'Fly to North Corner →'],
   },
   {
     id: 'carvings',
-    keywords: ['carving', 'carvings', 'beam', 'beams', 'frieze', 'mahabharata', 'ramayana', 'epic', 'epics', 'art', 'sculpture', 'inscription', 'newari', 'craft'],
+    hotspot: 'mahabharata',
+    keywords: ['carving', 'carvings', 'beam', 'beams', 'frieze', 'mahabharata', 'ramayana', 'epic', 'epics', 'art', 'sculpture', 'inscription', 'newari', 'craft', 'नक्काशी', 'महाभारत', 'रामायण'],
     mood: 'happy',
     response:
       'Look up under the stone eaves! Along the first-floor lintels, master Newar sculptors carved dramatic episodes from the Mahabharata, while the second-floor beams tell the story of the Ramayana. Even more astonishing, tiny Newari inscriptions beneath the scenes identify the characters—a permanent storybook chiseled into rock nearly 400 years ago!',
+    responseNe:
+      'ढुङ्गे दलिनहरूमा हेर्नुहोस्! पहिलो तलामा महाभारत र दोस्रो तलामा रामायणका अद्भुत दृश्यहरू कुँदिएका छन्, जसमुनि प्राचीन नेपाल भाषामा पात्रहरूको नाम समेत लेखिएको छ।',
     followUps: ['How many pinnacles are on top?', 'Tell me a secret fun fact', 'Quiz me!'],
   },
   {
     id: 'garuda',
-    keywords: ['garuda', 'pillar', 'column', 'statue', 'bird', 'mount', 'vahana'],
+    hotspot: 'garuda',
+    keywords: ['garuda', 'pillar', 'column', 'statue', 'bird', 'mount', 'vahana', 'गरुड', 'स्तम्भ'],
     mood: 'happy',
     response:
       'Just in front of Krishna Mandir rises a tall stone pillar topped by a gilded kneeling Garuda—the mythical eagle-like mount of Lord Vishnu and Krishna—with hands folded in eternal devotion toward the sanctum. Between us birds, Garuda is basically the royal cousin I look up to!',
+    responseNe:
+      'मन्दिरको ठीक अगाडि अग्लो ढुङ्गे स्तम्भमाथि सुनौलो घुँडा टेकेको गरुडको मूर्ति स्थापित छ, जसले भगवान् श्रीकृष्णप्रति अनन्त भक्ति भाव प्रकट गर्दछ।',
     followUps: ['Tell me about the 3 floors', 'Tell me about Patan pigeons'],
   },
   {
@@ -500,11 +514,16 @@ export class GuideBrain {
     }
 
     if (bestEntry && bestScore > 0) {
+      const useNe = ctx.lang === 'ne' && bestEntry.responseNe
+      const hotspotId = bestEntry.id === 'carvings' && /ramayana|रामायण/.test(q)
+        ? 'ramayana'
+        : bestEntry.hotspot || null
       return {
-        text: bestEntry.response,
+        text: useNe ? bestEntry.responseNe : bestEntry.response,
         mood: bestEntry.mood,
+        action: hotspotId ? { type: 'hotspot', id: hotspotId } : undefined,
         followUps: bestEntry.followUps,
-      };
+      }
     }
 
     // 11. Graceful, charming fallback with helpful prompts

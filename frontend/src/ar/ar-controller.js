@@ -7,8 +7,11 @@
 
 import { loadARDependencies } from '@/ar/deps'
 import { PoseStitcher } from '@/ar/pose-stitching'
+import { IMUBridge, OneEuroPoseFilter } from '@/ar/imu-bridge'
+import { CameraLightEstimator } from '@/ar/light-estimator'
 import { SpatialAudio } from '@/ar/spatial-audio'
 import { weatherApi } from '@/services/api'
+import { EvalTelemetry } from '@/utils/eval-telemetry'
 
 export class ARController {
   constructor(container, config, initialWeather = null) {
@@ -43,6 +46,16 @@ export class ARController {
       this.config.markers,
       this.config.rig?.useMarkerOffsets,
     )
+    this.poseFilter = new OneEuroPoseFilter(THREE, { minCutoff: 1.3, beta: 0.045 })
+    this.imuBridge = new IMUBridge(THREE, { maxBridgeSeconds: 2.4 })
+    this.lightEstimator = new CameraLightEstimator({ sampleIntervalSec: 0.25 })
+    this.evalTelemetry = new EvalTelemetry('ar')
+    this._fusedOut = {
+      pos: new THREE.Vector3(),
+      quat: new THREE.Quaternion(),
+      scale: new THREE.Vector3(1, 1, 1),
+    }
+    this._visCandidates = []
 
     this._smPos = new THREE.Vector3()
     this._smQuat = new THREE.Quaternion()
@@ -660,7 +673,6 @@ export class ARController {
   _onFound(index) {
     this._visible.add(index)
     this._activeIndex = index
-    this._hasPose = false
   }
 
   _onLost(index) {
@@ -668,18 +680,11 @@ export class ARController {
     if (this._activeIndex === index) {
       this._activeIndex = this._visible.size ? this._visible.values().next().value : null
     }
-    if (this._visible.size === 0) {
-      this.templeGroup.visible = false
-      this.audio.mute()
-      this.audio.stopNight()
-      this.audio.stopRain()
-      this.audio.stopThunder()
-      this._nextStrike = null
-    }
   }
 
   async unlockAudio() {
     await this.audio.resume()
+    await this.imuBridge?.start()
   }
 
   async start() {
@@ -720,6 +725,9 @@ export class ARController {
       window.removeEventListener('orientationchange', this._onResize)
     }
     this._restoreGUM()
+    this.imuBridge?.dispose()
+    this.lightEstimator?.dispose()
+    this.evalTelemetry?.dispose()
     this.audio.dispose()
     this._nextStrike = null
     try { await this.mindar?.stop() } catch {}
@@ -746,44 +754,88 @@ export class ARController {
     const fr = Math.min(dt * 60, 2.0)
     const dtA = (a) => 1 - Math.pow(1 - a, fr)
 
-    if (this._templeReady && this._activeIndex !== null) {
-      const anchor = this.anchors.get(this._activeIndex)
-      if (anchor?.group?.visible) {
-        const center = this.stitcher.resolveCenterPose(this._activeIndex, anchor.group.matrix)
-        if (center) {
-          center.decompose(this._rawPos, this._rawQuat, this._rawScale)
-          const t = this.config.tracking
+    // ── IPCV Multi-Face Weighted SE(3) Pose Fusion + Visual-Inertial IMU Bridge ──
+    let poseValid = false
+    let imuBridging = false
 
-          if (!this._hasPose) {
-            this._smPos.copy(this._rawPos)
-            this._smQuat.copy(this._rawQuat)
-            this._smScale.copy(this._rawScale)
-            this._refDistance = this._rawPos.length()
-            this._smZoom = 1
-            this._hasPose = true
-          } else {
-            const dist = Math.max(this._rawPos.length(), 1e-3)
-            const posDeltaRel = this._smPos.distanceTo(this._rawPos) / dist
-            const angDelta = this._smQuat.angleTo(this._rawQuat)
-            const angThresh = THREE.MathUtils.degToRad(t.holdStillAngleDeg)
-            const posExcess = Math.max(0, posDeltaRel - t.holdStillDeadband)
-            const angExcess = Math.max(0, angDelta - angThresh)
-            const alpha = Math.min(t.maxSmoothing, (posExcess + angExcess) * t.followGain)
-            if (alpha > 0) {
-              const a = dtA(alpha)
-              this._smPos.lerp(this._rawPos, a)
-              this._smQuat.slerp(this._rawQuat, a)
-            }
-          }
-
-          const rawDist = this._smPos.length()
-          const zoomTarget = this._proximityZoom(rawDist)
-          this._smZoom += (zoomTarget - this._smZoom) * dtA(this.config.model.zoomResponse)
-          this._zoomScale.copy(this._smScale).multiplyScalar(this._smZoom)
-          this.templeGroup.matrix.compose(this._smPos, this._smQuat, this._zoomScale)
-          this.templeGroup.visible = true
-          this.audio.updatePosition(this._smPos)
+    if (this._templeReady) {
+      this._visCandidates.length = 0
+      for (const idx of this._visible) {
+        const anchor = this.anchors.get(idx)
+        if (anchor?.group?.visible) {
+          this._visCandidates.push({ index: idx, matrix: anchor.group.matrix })
         }
+      }
+
+      if (this._visCandidates.length > 0 && this.stitcher.fuseVisiblePoses(this._visCandidates, this._fusedOut)) {
+        this._rawPos.copy(this._fusedOut.pos)
+        this._rawQuat.copy(this._fusedOut.quat)
+        this._rawScale.copy(this._fusedOut.scale)
+
+        if (!this._hasPose) {
+          this.poseFilter.reset()
+          this._smPos.copy(this._rawPos)
+          this._smQuat.copy(this._rawQuat)
+          this._smScale.copy(this._rawScale)
+          this._refDistance = this._rawPos.length()
+          this._smZoom = 1
+          this._hasPose = true
+        } else {
+          this.poseFilter.filter(
+            this._rawPos,
+            this._rawQuat,
+            this._rawScale,
+            dt,
+            this._smPos,
+            this._smQuat,
+            this._smScale,
+          )
+        }
+        this.imuBridge.syncVisualPose(this._smPos, this._smQuat, this._smScale, now)
+        poseValid = true
+      } else if (this._hasPose) {
+        // Temporary occlusion / fast corner orbit → bridge seamlessly via phone IMU
+        const pred = this.imuBridge.predictPose(now, this._rawPos, this._rawQuat, this._rawScale)
+        if (pred.active) {
+          this._smPos.lerp(this._rawPos, 0.35)
+          this._smQuat.slerp(this._rawQuat, 0.35)
+          poseValid = true
+          imuBridging = true
+        } else {
+          this._hasPose = false
+          this.poseFilter.reset()
+          this.stitcher.resetHistory()
+        }
+      }
+
+      if (poseValid) {
+        const rawDist = this._smPos.length()
+        const zoomTarget = this._proximityZoom(rawDist)
+        this._smZoom += (zoomTarget - this._smZoom) * dtA(this.config.model.zoomResponse)
+        this._zoomScale.copy(this._smScale).multiplyScalar(this._smZoom)
+        this.templeGroup.matrix.compose(this._smPos, this._smQuat, this._zoomScale)
+        this.templeGroup.visible = true
+        this.audio.updatePosition(this._smPos)
+      } else if (this.templeGroup.visible) {
+        this.templeGroup.visible = false
+        this.audio.mute()
+        this.audio.stopNight()
+        this.audio.stopRain()
+        this.audio.stopThunder()
+        this._nextStrike = null
+      }
+    }
+
+    // Real-time camera ambient illumination estimation (~4 Hz) when in 'none' (real-room AR) mode
+    if (this.lightEstimator && this.mindar?.video) {
+      if (this.lightEstimator.update(this.mindar.video, now) && !this._envVisible() && this.ambient) {
+        const lum = this.lightEstimator.luminance
+        this.ambient.intensity = 0.35 + lum * 0.95
+        this.ambient.color.setRGB(
+          this.lightEstimator.tint.r,
+          this.lightEstimator.tint.g,
+          this.lightEstimator.tint.b,
+        )
       }
     }
 
@@ -851,6 +903,26 @@ export class ARController {
     }
 
     this.renderer.render(this.scene, this.camera)
+
+    if (this.evalTelemetry?.enabled) {
+      const st = this.stitcher.stats
+      this.evalTelemetry.record(dt, {
+        tracked: poseValid,
+        imuBridging,
+        activeFaces: st.activeFaces.join('|') || 'none',
+        fusedCount: st.fusedCount,
+        pos_x: +this._smPos.x.toFixed(3),
+        pos_y: +this._smPos.y.toFixed(3),
+        pos_z: +this._smPos.z.toFixed(3),
+        handoff_jump_pos: +st.lastHandoffJumpPos.toFixed(4),
+        handoff_jump_deg: +st.lastHandoffJumpDeg.toFixed(2),
+        reacquire_ms: this.imuBridge.stats.lastReacquireMs,
+        room_lum: +this.lightEstimator.luminance.toFixed(3),
+        room_kelvin: this.lightEstimator.kelvinApprox,
+        drawCalls: this.renderer.info.render.calls,
+        triangles: this.renderer.info.render.triangles,
+      })
+    }
   }
 
   async _refreshWeather() {

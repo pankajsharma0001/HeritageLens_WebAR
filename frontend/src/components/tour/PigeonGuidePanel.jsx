@@ -16,6 +16,8 @@ import {
   Bird,
   ChevronRight,
   Compass,
+  Mic,
+  MicOff,
   Navigation,
   Send,
   Sparkles,
@@ -25,6 +27,7 @@ import {
   X,
 } from 'lucide-react'
 
+import { guideApi } from '@/services/api'
 import {
   GUIDE_PROFILE,
   GuideBrain,
@@ -33,8 +36,14 @@ import {
 import { getPreference, setPreference } from '@/utils/preferences'
 
 let nextThoughtId = 1
+const VALID_LANGS = ['en', 'ne']
 
-function speakText(text) {
+function getSpeechRecognitionCtor() {
+  if (typeof window === 'undefined') return null
+  return window.SpeechRecognition || window.webkitSpeechRecognition || null
+}
+
+function speakText(text, lang = 'en') {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) return
   try {
     window.speechSynthesis.cancel()
@@ -45,6 +54,7 @@ function speakText(text) {
       .trim()
     if (!clean) return
     const utter = new SpeechSynthesisUtterance(clean)
+    utter.lang = lang === 'ne' ? 'ne-NP' : 'en-US'
     utter.rate = 1.0
     utter.pitch = 1.08
     window.speechSynthesis.speak(utter)
@@ -58,6 +68,7 @@ export default function PigeonGuidePanel({
   weatherMode,
   waypointIndex,
   tapSignal,
+  hotspotSignal,
   onWeatherChange,
   onMoveModeChange,
 }) {
@@ -66,12 +77,17 @@ export default function PigeonGuidePanel({
   const [bubbleVisible, setBubbleVisible] = useState(true)
   const [dockExpanded, setDockExpanded] = useState(true)
   const [voiceOn, setVoiceOn] = useState(() => Boolean(getPreference('guide.voiceOn', false)))
+  const [lang, setLang] = useState(() => getPreference('guide.lang', 'en', VALID_LANGS))
+  const [listening, setListening] = useState(false)
+  const [speechSupported] = useState(() => Boolean(getSpeechRecognitionCtor()))
   const [input, setInput] = useState('')
 
   // Current thought bubble payload
   const [thought, setThought] = useState(() => ({
     id: nextThoughtId++,
-    fullText: GUIDE_PROFILE.greeting,
+    fullText: getPreference('guide.lang', 'en', VALID_LANGS) === 'ne'
+      ? GUIDE_PROFILE.greetingNe
+      : GUIDE_PROFILE.greeting,
     followUps: ['Tell me about this spot', 'Guide me to next stop →', 'Quiz me!'],
     quizOptions: null,
     quizAnswered: false,
@@ -90,6 +106,9 @@ export default function PigeonGuidePanel({
   const smoothPosRef = useRef({ x: 0, y: 0, init: false })
   const skipTypeRef = useRef(false)
   const lastTapSignalRef = useRef(tapSignal)
+  const lastHotspotSeqRef = useRef(hotspotSignal?.seq || 0)
+  const recognitionRef = useRef(null)
+  const askSeqRef = useRef(0)
 
   const isTyping = !isThinking && typedLen < thought.fullText.length
   const visibleText = isThinking ? '' : thought.fullText.slice(0, typedLen)
@@ -232,9 +251,13 @@ export default function PigeonGuidePanel({
     }
   }, [thought.id, thought.fullText, thought.skipThinking, bubbleVisible])
 
-  // 3. Cancel browser TTS on unmount
+  // 3. Cancel browser TTS & STT on unmount
   useEffect(() => {
     return () => {
+      if (recognitionRef.current) {
+        try { recognitionRef.current.stop() } catch { /* ignore */ }
+        recognitionRef.current = null
+      }
       if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
         try { window.speechSynthesis.cancel() } catch { /* ignore */ }
       }
@@ -245,7 +268,7 @@ export default function PigeonGuidePanel({
   useEffect(() => {
     if (tapSignal === lastTapSignalRef.current) return
     lastTapSignalRef.current = tapSignal
-    const reply = brain.getPetResponse({ waypointIndex, weatherMode })
+    const reply = brain.getPetResponse({ waypointIndex, weatherMode, lang })
     queueMicrotask(() => {
       setBubbleVisible(true)
       setThought({
@@ -256,9 +279,28 @@ export default function PigeonGuidePanel({
         quizAnswered: false,
         skipThinking: false,
       })
-      if (voiceOn) speakText(reply.text)
+      if (voiceOn) speakText(reply.text, lang)
     })
-  }, [tapSignal, waypointIndex, weatherMode, voiceOn, brain])
+  }, [tapSignal, waypointIndex, weatherMode, voiceOn, lang, brain])
+
+  // 5. React whenever the user clicks a 3D golden hotspot directly on Krishna Mandir
+  useEffect(() => {
+    if (!hotspotSignal?.seq || hotspotSignal.seq === lastHotspotSeqRef.current) return
+    lastHotspotSeqRef.current = hotspotSignal.seq
+    const reply = brain.reply(hotspotSignal.query, { waypointIndex, weatherMode, lang })
+    queueMicrotask(() => {
+      setBubbleVisible(true)
+      setThought({
+        id: nextThoughtId++,
+        fullText: reply.text,
+        followUps: reply.followUps || [],
+        quizOptions: null,
+        quizAnswered: false,
+        skipThinking: false,
+      })
+      if (voiceOn) speakText(reply.text, lang)
+    })
+  }, [hotspotSignal, waypointIndex, weatherMode, voiceOn, lang, brain])
 
   function applyGuideAction(reply) {
     const ctrl = controllerRef.current
@@ -270,11 +312,12 @@ export default function PigeonGuidePanel({
     if (act.type === 'feed') ctrl?.guideFeed()
     else if (act.type === 'come') ctrl?.guideCome()
     else if (act.type === 'goto') ctrl?.goToWaypoint(act.index)
+    else if (act.type === 'hotspot' && act.id) ctrl?.focusHotspot(act.id)
     else if (act.type === 'weather' && act.mode) onWeatherChange?.(act.mode)
     else if (act.type === 'moveMode' && act.mode) onMoveModeChange?.(act.mode)
   }
 
-  function showPariReply(reply) {
+  function showPariReply(reply, activeLang = lang) {
     setBubbleVisible(true)
     setThought({
       id: nextThoughtId++,
@@ -285,15 +328,51 @@ export default function PigeonGuidePanel({
       skipThinking: false,
     })
     applyGuideAction(reply)
-    if (voiceOn) speakText(reply.text)
+    if (voiceOn) speakText(reply.text, activeLang)
   }
 
-  function handleSend(rawText) {
+  async function handleSend(rawText, activeLang = lang) {
     const text = String(rawText ?? input).trim()
     if (!text) return
     setInput('')
-    const reply = brain.reply(text, { waypointIndex, weatherMode })
-    showPariReply(reply)
+
+    const localReply = brain.reply(text, { waypointIndex, weatherMode, lang: activeLang })
+    const isDirectCommand = Boolean(
+      localReply.quizOptions
+      || (localReply.action && localReply.action.type !== 'hotspot'),
+    )
+    if (isDirectCommand) {
+      showPariReply(localReply, activeLang)
+      return
+    }
+
+    // Try grounded backend RAG (/api/guide/ask) with instant offline fallback to GuideBrain
+    const seq = ++askSeqRef.current
+    setBubbleVisible(true)
+    setIsThinking(true)
+    try {
+      const rag = await guideApi.ask({
+        query: text,
+        lang: activeLang,
+        waypointIndex,
+        weatherMode,
+      })
+      if (seq !== askSeqRef.current) return
+      if (rag?.matched && rag.text) {
+        const hotspotId = rag.hotspot || (localReply.action?.type === 'hotspot' ? localReply.action.id : null)
+        showPariReply({
+          text: rag.text,
+          mood: localReply.mood || 'talk',
+          action: hotspotId ? { type: 'hotspot', id: hotspotId } : localReply.action,
+          followUps: localReply.followUps || ['Tell me about this spot', 'Guide me to next stop →', 'Quiz me!'],
+        }, activeLang)
+        return
+      }
+    } catch {
+      // Offline / backend timeout → fall back cleanly to local GuideBrain
+    }
+    if (seq !== askSeqRef.current) return
+    showPariReply(localReply, activeLang)
   }
 
   function handleFormSubmit(e) {
@@ -342,7 +421,50 @@ export default function PigeonGuidePanel({
     if (!next && typeof window !== 'undefined' && 'speechSynthesis' in window) {
       try { window.speechSynthesis.cancel() } catch { /* ignore */ }
     } else if (next && thought.fullText) {
-      speakText(thought.fullText)
+      speakText(thought.fullText, lang)
+    }
+  }
+
+  function handleToggleLang() {
+    const next = lang === 'en' ? 'ne' : 'en'
+    setLang(next)
+    setPreference('guide.lang', next)
+    showPariReply({
+      text: next === 'ne' ? GUIDE_PROFILE.greetingNe : GUIDE_PROFILE.greeting,
+      mood: 'happy',
+      followUps: ['Tell me the history', 'What is inside the 3 floors?', 'Tell me about the stone carvings'],
+    }, next)
+  }
+
+  function handleToggleMic() {
+    const Ctor = getSpeechRecognitionCtor()
+    if (!Ctor) return
+    if (listening && recognitionRef.current) {
+      try { recognitionRef.current.stop() } catch { /* ignore */ }
+      setListening(false)
+      return
+    }
+    try {
+      const rec = new Ctor()
+      rec.lang = lang === 'ne' ? 'ne-NP' : 'en-US'
+      rec.interimResults = false
+      rec.maxAlternatives = 1
+      rec.onresult = (evt) => {
+        const transcript = evt.results?.[0]?.[0]?.transcript?.trim()
+        if (transcript) {
+          handleSend(transcript, lang)
+        }
+      }
+      rec.onerror = () => setListening(false)
+      rec.onend = () => {
+        setListening(false)
+        recognitionRef.current = null
+      }
+      recognitionRef.current = rec
+      setListening(true)
+      rec.start()
+    } catch {
+      setListening(false)
     }
   }
 
@@ -396,6 +518,14 @@ export default function PigeonGuidePanel({
               </div>
 
               <div className="flex items-center gap-0.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={handleToggleLang}
+                  aria-label="Language"
+                  className="px-1.5 py-0.5 rounded-full text-[10px] font-semibold tracking-wide bg-white/8 hover:bg-[#ffd9a8]/20 text-[#ffd9a8] transition-colors cursor-pointer"
+                >
+                  {lang === 'ne' ? 'ने' : 'EN'}
+                </button>
                 <button
                   type="button"
                   onClick={handleToggleVoice}
@@ -589,13 +719,28 @@ export default function PigeonGuidePanel({
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 onKeyDown={(e) => e.stopPropagation()}
-                placeholder="Ask Pari about Krishna Mandir…"
+                placeholder={lang === 'ne' ? 'परीलाई सोध्नुहोस्…' : 'Ask Pari…'}
                 className="
                   flex-1 min-w-0 bg-transparent px-1.5 py-1 text-xs
                   text-[#f7f1e8] placeholder:text-[#f5efe6]/45
                   focus:outline-none
                 "
               />
+
+              {speechSupported && (
+                <button
+                  type="button"
+                  onClick={handleToggleMic}
+                  aria-label={listening ? 'Stop voice input' : 'Voice input'}
+                  className={`flex items-center justify-center w-8 h-8 rounded-full transition-all shrink-0 cursor-pointer ${
+                    listening
+                      ? 'bg-red-500/85 text-white animate-pulse'
+                      : 'text-[#ffd9a8]/80 hover:text-[#ffd9a8] hover:bg-white/10'
+                  }`}
+                >
+                  {listening ? <MicOff size={14} /> : <Mic size={14} />}
+                </button>
+              )}
 
               <button
                 type="submit"

@@ -24,6 +24,7 @@ import TourCollection   from '@/pages/TourCollection'
 import CollectionDetail from '@/pages/CollectionDetail'
 import ArExperience     from '@/pages/ArExperience'
 import VirtualTour      from '@/pages/VirtualTour'
+import License          from '@/pages/License'
 import NotFound         from '@/pages/NotFound'
 
 export default function App() {
@@ -49,7 +50,7 @@ export default function App() {
             <Route path="/tour"           element={<TourCollection />} />
             <Route path="/tour/:id"       element={<VirtualTour />} />
             <Route path="/virtual-tour"   element={<VirtualTour />} />
-            <Route path="/license"        element={<Collection />} />
+            <Route path="/license"        element={<License />} />
             <Route path="*"               element={<NotFound />} />
           </Routes>
         </div>

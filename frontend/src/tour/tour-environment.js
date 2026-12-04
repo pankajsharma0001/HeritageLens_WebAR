@@ -30,6 +30,7 @@
 
 import { loadTourDependencies } from '@/ar/deps';
 import { CONFIG, TOUR_CONFIG } from './runtime-config.js';
+import { computePatanSkyEphemeris } from './ephemeris.js';
 
 const { THREE } = await loadTourDependencies();
 
@@ -118,12 +119,16 @@ export class TourEnvironment {
     if (m === 'night' || m === 'night-rain') return e.night;
     if (m === 'dawn' || m === 'dawn-rain') return e.dawn;
     if (m === 'day' || m === 'day-rain') return e.day;
-    // realtime
-    let isDay = this._weatherIsDay;
-    if (isDay == null) { const h = new Date().getHours(); isDay = h >= 6 && h < 18; }
-    const base = isDay ? e.day : e.night;
+    // realtime: drive sky phase & sun/moon directions from true astronomical ephemeris at Patan!
+    const ephem = computePatanSkyEphemeris(new Date());
+    const phase = this._weatherIsDay === false ? 'night' : ephem.phase;
+    const base = e[phase] || e.day;
     const cloud = this._weatherCloud != null ? this._weatherCloud : base.cloudCoverage;
-    return Object.assign({}, base, { cloudCoverage: cloud });
+    return Object.assign({}, base, {
+      cloudCoverage: cloud,
+      lightDir: ephem.sunDir,
+      moonDir: ephem.moonDir,
+    });
   }
 
   rainWanted() {

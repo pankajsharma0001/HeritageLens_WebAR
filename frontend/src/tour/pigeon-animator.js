@@ -229,6 +229,8 @@ export class PigeonAnimator {
     this.walkCycle = Math.random() * Math.PI * 2;
     this.walkBlend = 0;       // 0..1 smooth gait blend (prevents walk/stop snaps)
     this.flapPhase = Math.random() * Math.PI * 2;
+    this._lastFlapCycle = Math.floor((this.flapPhase - 0.75 * Math.PI) / (Math.PI * 2));
+    this.didDownstroke = false;
     this.wingSpread = 0;      // 0 = folded/hidden on ground, 1 = fully extended
     this.flightBlend = 0;     // 0 = standing posture, 1 = flight posture
     this.peckBlend = 0;       // 0..1 foraging posture
@@ -547,11 +549,20 @@ export class PigeonAnimator {
     /* -------------------------------------------------- 4. Wing flap cycle */
     let flapPos = 0;
     let flapVel = 0;
+    this.didDownstroke = false;
     if (this.wingSpread > 0.01) {
       const baseFreq = state === 'takeoff' ? 8.4 : (isLanding ? 7.8 : 6.4);
       const freq = baseFreq * this.tempo * flapBoost * (1 - this.glideBlend * 0.88);
       this.flapPhase += dt * freq * Math.PI * 2;
       const p = this.flapPhase;
+      // Detect exact downstroke crossing for phase-locked wing-flap audio
+      const cycle = Math.floor((p - 0.75 * Math.PI) / (Math.PI * 2));
+      if (cycle !== this._lastFlapCycle) {
+        this._lastFlapCycle = cycle;
+        if (this.wingSpread > 0.35 && this.glideBlend < 0.6) {
+          this.didDownstroke = true;
+        }
+      }
       // Organic avian beat: strong fast downstroke, fluid wrist-bent recovery upstroke
       const rawFlap = Math.sin(p) + 0.18 * Math.sin(2 * p - 0.55);
       const rawVel = Math.cos(p) + 0.36 * Math.cos(2 * p - 0.55);
