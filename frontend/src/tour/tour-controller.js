@@ -751,16 +751,31 @@ export class TourController {
 
         const mat = new THREE.PointsMaterial({
           vertexColors: true,
-          size: this._tier === 'low' ? 0.085 : 0.068,
+          size: this._tier === 'low' ? 0.08 : 0.062,
           sizeAttenuation: true,
         });
         const cloud = new THREE.Points(geo, mat);
         cloud.name = 'KrishnaMandirSfM';
+        // Match the exact live world bounding height & center of the Blender temple mesh
+        let targetH = TOUR_CONFIG.scene.templeHeight || 12;
+        if (this._temple) {
+          const prevVis = this._temple.visible;
+          this._temple.visible = true;
+          const tBox = new THREE.Box3().setFromObject(this._temple);
+          this._temple.visible = prevVis;
+          const tSize = new THREE.Vector3();
+          const tCenter = new THREE.Vector3();
+          tBox.getSize(tSize);
+          tBox.getCenter(tCenter);
+          if (tSize.y > 0.5) targetH = tSize.y;
+          cloud.position.set(tCenter.x, tBox.min.y, tCenter.z);
+        }
+        cloud.scale.setScalar(targetH);
         cloud.matrixAutoUpdate = false;
         cloud.updateMatrix();
         this.scene.add(cloud);
         this._sfmPoints = cloud;
-        console.info(`[tour/sfm] loaded COLMAP point cloud (${maxPts}/${count} pts, tier=${this._tier})`);
+        console.info(`[tour/sfm] loaded COLMAP point cloud (${maxPts}/${count} pts, h=${targetH.toFixed(2)}m, tier=${this._tier})`);
       } catch (err) {
         console.warn('[tour/sfm] failed to load point cloud:', err.message);
         this._sfmMode = false;
