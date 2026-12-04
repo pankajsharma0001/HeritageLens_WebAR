@@ -1,0 +1,434 @@
+{
+  "summary": {
+    "database_views": 181,
+    "queries_tested": 30,
+    "top1_localization_accuracy_pct": 100.0,
+    "top3_localization_accuracy_pct": 100.0,
+    "ransac_verified_pct": 100.0,
+    "mean_ransac_inliers": 77.0,
+    "median_ransac_inliers": 67.5,
+    "mean_query_latency_ms": 71.0
+  },
+  "queries": [
+    {
+      "query_index": 0,
+      "query_file": "IMG20260729155253.jpg",
+      "latency_ms": 90.1,
+      "top1": {
+        "index": 1,
+        "file": "IMG20260729155256.jpg",
+        "ratio_matches": 121,
+        "ransac_inliers": 104,
+        "inlier_ratio": 0.86
+      },
+      "top1_localized": true,
+      "top3_localized": true
+    },
+    {
+      "query_index": 6,
+      "query_file": "IMG20260729155437.jpg",
+      "latency_ms": 79.0,
+      "top1": {
+        "index": 50,
+        "file": "IMG20260729160140.jpg",
+        "ratio_matches": 58,
+        "ransac_inliers": 46,
+        "inlier_ratio": 0.793
+      },
+      "top1_localized": true,
+      "top3_localized": true
+    },
+    {
+      "query_index": 12,
+      "query_file": "IMG20260729155506.jpg",
+      "latency_ms": 68.1,
+      "top1": {
+        "index": 63,
+        "file": "IMG20260729160418.jpg",
+        "ratio_matches": 97,
+        "ransac_inliers": 84,
+        "inlier_ratio": 0.866
+      },
+      "top1_localized": true,
+      "top3_localized": true
+    },
+    {
+      "query_index": 18,
+      "query_file": "IMG20260729155545.jpg",
+      "latency_ms": 75.3,
+      "top1": {
+        "index": 70,
+        "file": "IMG20260729160518.jpg",
+        "ratio_matches": 83,
+        "ransac_inliers": 68,
+        "inlier_ratio": 0.819
+      },
+      "top1_localized": true,
+      "top3_localized": true
+    },
+    {
+      "query_index": 24,
+      "query_file": "IMG20260729155627.jpg",
+      "latency_ms": 67.5,
+      "top1": {
+        "index": 130,
+        "file": "IMG20260729161728.jpg",
+        "ratio_matches": 51,
+        "ransac_inliers": 48,
+        "inlier_ratio": 0.941
+      },
+      "top1_localized": true,
+      "top3_localized": true
+    },
+    {
+      "query_index": 31,
+      "query_file": "IMG20260729155712.jpg",
+      "latency_ms": 66.6,
+      "top1": {
+        "index": 83,
+        "file": "IMG20260729160707.jpg",
+        "ratio_matches": 114,
+        "ransac_inliers": 102,
+        "inlier_ratio": 0.895
+      },
+      "top1_localized": true,
+      "top3_localized": true
+    },
+    {
+      "query_index": 37,
+      "query_file": "IMG20260729155753.jpg",
+      "latency_ms": 68.5,
+      "top1": {
+        "index": 90,
+        "file": "IMG20260729160752.jpg",
+        "ratio_matches": 126,
+        "ransac_inliers": 108,
+        "inlier_ratio": 0.857
+      },
+      "top1_localized": true,
+      "top3_localized": true
+    },
+    {
+      "query_index": 43,
+      "query_file": "IMG20260729155822.jpg",
+      "latency_ms": 75.2,
+      "top1": {
+        "index": 42,
+        "file": "IMG20260729155818.jpg",
+        "ratio_matches": 63,
+        "ransac_inliers": 44,
+        "inlier_ratio": 0.698
+      },
+      "top1_localized": true,
+      "top3_localized": true
+    },
+    {
+      "query_index": 49,
+      "query_file": "IMG20260729155859.jpg",
+      "latency_ms": 72.0,
+      "top1": {
+        "index": 103,
+        "file": "IMG20260729161000.jpg",
+        "ratio_matches": 56,
+        "ransac_inliers": 45,
+        "inlier_ratio": 0.804
+      },
+      "top1_localized": true,
+      "top3_localized": true
+    },
+    {
+      "query_index": 55,
+      "query_file": "IMG20260729160311.jpg",
+      "latency_ms": 65.0,
+      "top1": {
+        "index": 112,
+        "file": "IMG20260729161448.jpg",
+        "ratio_matches": 82,
+        "ransac_inliers": 72,
+        "inlier_ratio": 0.878
+      },
+      "top1_localized": true,
+      "top3_localized": true
+    },
+    {
+      "query_index": 62,
+      "query_file": "IMG20260729160410.jpg",
+      "latency_ms": 66.4,
+      "top1": {
+        "index": 63,
+        "file": "IMG20260729160418.jpg",
+        "ratio_matches": 87,
+        "ransac_inliers": 61,
+        "inlier_ratio": 0.701
+      },
+      "top1_localized": true,
+      "top3_localized": true
+    },
+    {
+      "query_index": 68,
+      "query_file": "IMG20260729160459.jpg",
+      "latency_ms": 70.2,
+      "top1": {
+        "index": 16,
+        "file": "IMG20260729155531.jpg",
+        "ratio_matches": 82,
+        "ransac_inliers": 71,
+        "inlier_ratio": 0.866
+      },
+      "top1_localized": true,
+      "top3_localized": true
+    },
+    {
+      "query_index": 74,
+      "query_file": "IMG20260729160601.jpg",
+      "latency_ms": 67.7,
+      "top1": {
+        "index": 21,
+        "file": "IMG20260729155611.jpg",
+        "ratio_matches": 63,
+        "ransac_inliers": 56,
+        "inlier_ratio": 0.889
+      },
+      "top1_localized": true,
+      "top3_localized": true
+    },
+    {
+      "query_index": 80,
+      "query_file": "IMG20260729160649.jpg",
+      "latency_ms": 70.2,
+      "top1": {
+        "index": 134,
+        "file": "IMG20260729161757.jpg",
+        "ratio_matches": 91,
+        "ransac_inliers": 83,
+        "inlier_ratio": 0.912
+      },
+      "top1_localized": true,
+      "top3_localized": true
+    },
+    {
+      "query_index": 86,
+      "query_file": "IMG20260729160726.jpg",
+      "latency_ms": 75.3,
+      "top1": {
+        "index": 141,
+        "file": "IMG20260729161858.jpg",
+        "ratio_matches": 87,
+        "ransac_inliers": 68,
+        "inlier_ratio": 0.782
+      },
+      "top1_localized": true,
+      "top3_localized": true
+    },
+    {
+      "query_index": 93,
+      "query_file": "IMG20260729160810.jpg",
+      "latency_ms": 68.6,
+      "top1": {
+        "index": 149,
+        "file": "IMG20260729161950_01.jpg",
+        "ratio_matches": 47,
+        "ransac_inliers": 43,
+        "inlier_ratio": 0.915
+      },
+      "top1_localized": true,
+      "top3_localized": true
+    },
+    {
+      "query_index": 99,
+      "query_file": "IMG20260729160900.jpg",
+      "latency_ms": 69.5,
+      "top1": {
+        "index": 100,
+        "file": "IMG20260729160924.jpg",
+        "ratio_matches": 41,
+        "ransac_inliers": 31,
+        "inlier_ratio": 0.756
+      },
+      "top1_localized": true,
+      "top3_localized": true
+    },
+    {
+      "query_index": 105,
+      "query_file": "IMG20260729161012.jpg",
+      "latency_ms": 75.3,
+      "top1": {
+        "index": 106,
+        "file": "IMG20260729161018.jpg",
+        "ratio_matches": 71,
+        "ransac_inliers": 53,
+        "inlier_ratio": 0.746
+      },
+      "top1_localized": true,
+      "top3_localized": true
+    },
+    {
+      "query_index": 111,
+      "query_file": "IMG20260729161435.jpg",
+      "latency_ms": 67.7,
+      "top1": {
+        "index": 110,
+        "file": "IMG20260729161422.jpg",
+        "ratio_matches": 70,
+        "ransac_inliers": 56,
+        "inlier_ratio": 0.8
+      },
+      "top1_localized": true,
+      "top3_localized": true
+    },
+    {
+      "query_index": 117,
+      "query_file": "IMG20260729161538.jpg",
+      "latency_ms": 72.1,
+      "top1": {
+        "index": 62,
+        "file": "IMG20260729160410.jpg",
+        "ratio_matches": 84,
+        "ransac_inliers": 67,
+        "inlier_ratio": 0.798
+      },
+      "top1_localized": true,
+      "top3_localized": true
+    },
+    {
+      "query_index": 124,
+      "query_file": "IMG20260729161640.jpg",
+      "latency_ms": 69.3,
+      "top1": {
+        "index": 125,
+        "file": "IMG20260729161648.jpg",
+        "ratio_matches": 73,
+        "ransac_inliers": 50,
+        "inlier_ratio": 0.685
+      },
+      "top1_localized": true,
+      "top3_localized": true
+    },
+    {
+      "query_index": 130,
+      "query_file": "IMG20260729161728.jpg",
+      "latency_ms": 63.5,
+      "top1": {
+        "index": 131,
+        "file": "IMG20260729161734.jpg",
+        "ratio_matches": 89,
+        "ransac_inliers": 79,
+        "inlier_ratio": 0.888
+      },
+      "top1_localized": true,
+      "top3_localized": true
+    },
+    {
+      "query_index": 136,
+      "query_file": "IMG20260729161815.jpg",
+      "latency_ms": 76.8,
+      "top1": {
+        "index": 82,
+        "file": "IMG20260729160701.jpg",
+        "ratio_matches": 76,
+        "ransac_inliers": 73,
+        "inlier_ratio": 0.961
+      },
+      "top1_localized": true,
+      "top3_localized": true
+    },
+    {
+      "query_index": 142,
+      "query_file": "IMG20260729161905.jpg",
+      "latency_ms": 67.2,
+      "top1": {
+        "index": 35,
+        "file": "IMG20260729155744.jpg",
+        "ratio_matches": 63,
+        "ransac_inliers": 48,
+        "inlier_ratio": 0.762
+      },
+      "top1_localized": true,
+      "top3_localized": true
+    },
+    {
+      "query_index": 148,
+      "query_file": "IMG20260729161950.jpg",
+      "latency_ms": 68.5,
+      "top1": {
+        "index": 149,
+        "file": "IMG20260729161950_01.jpg",
+        "ratio_matches": 414,
+        "ransac_inliers": 412,
+        "inlier_ratio": 0.995
+      },
+      "top1_localized": true,
+      "top3_localized": true
+    },
+    {
+      "query_index": 155,
+      "query_file": "IMG20260729162037.jpg",
+      "latency_ms": 69.8,
+      "top1": {
+        "index": 154,
+        "file": "IMG20260729162030.jpg",
+        "ratio_matches": 61,
+        "ransac_inliers": 39,
+        "inlier_ratio": 0.639
+      },
+      "top1_localized": true,
+      "top3_localized": true
+    },
+    {
+      "query_index": 161,
+      "query_file": "IMG20260729162127.jpg",
+      "latency_ms": 68.4,
+      "top1": {
+        "index": 107,
+        "file": "IMG20260729161023.jpg",
+        "ratio_matches": 81,
+        "ransac_inliers": 81,
+        "inlier_ratio": 1.0
+      },
+      "top1_localized": true,
+      "top3_localized": true
+    },
+    {
+      "query_index": 167,
+      "query_file": "IMG20260729163137.jpg",
+      "latency_ms": 69.6,
+      "top1": {
+        "index": 166,
+        "file": "IMG20260729163132.jpg",
+        "ratio_matches": 70,
+        "ransac_inliers": 55,
+        "inlier_ratio": 0.786
+      },
+      "top1_localized": true,
+      "top3_localized": true
+    },
+    {
+      "query_index": 173,
+      "query_file": "IMG20260729163329.jpg",
+      "latency_ms": 68.7,
+      "top1": {
+        "index": 174,
+        "file": "IMG20260729163334.jpg",
+        "ratio_matches": 86,
+        "ransac_inliers": 78,
+        "inlier_ratio": 0.907
+      },
+      "top1_localized": true,
+      "top3_localized": true
+    },
+    {
+      "query_index": 180,
+      "query_file": "IMG20260729163605.jpg",
+      "latency_ms": 77.8,
+      "top1": {
+        "index": 179,
+        "file": "IMG20260729163601.jpg",
+        "ratio_matches": 116,
+        "ransac_inliers": 86,
+        "inlier_ratio": 0.741
+      },
+      "top1_localized": true,
+      "top3_localized": true
+    }
+  ]
+}

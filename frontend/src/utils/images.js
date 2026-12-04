@@ -27,8 +27,16 @@ export const SITE_IMAGES = {
     'https://images.unsplash.com/photo-1573408301185-9519f94a2fc8?w=1400&q=85&auto=format&fit=crop',
 
   collection: {
-    krishnaMandir:
-      'https://i.pinimg.com/736x/da/b8/7b/dab87b3c84dd760db76867982b3e5cae.jpg',
+    krishnaMandir: '/assets/photos/krishna-mandir/hero-front.jpg',
+    krishnaGallery: [
+      '/assets/photos/krishna-mandir/hero-front.jpg',
+      '/assets/photos/krishna-mandir/hotspot-shrine.jpg',
+      '/assets/photos/krishna-mandir/hotspot-mahabharata.jpg',
+      '/assets/photos/krishna-mandir/hotspot-ramayana.jpg',
+      '/assets/photos/krishna-mandir/hotspot-pinnacles.jpg',
+      '/assets/photos/krishna-mandir/hotspot-garuda.jpg',
+      '/assets/photos/krishna-mandir/gallery-plinth.jpg',
+    ],
     goldenWindow:
       'https://lh3.googleusercontent.com/aida-public/AB6AXuBlforiBhHgRxvY9RW0hlVLyHB93z5OYyt-vqUM7qi8y1mWxSqozSwEsNDav6HKeuZBIIhbyLdSN-hjfsIeZUmsXpMxzPu1yffKuOn2Yy7h2IUTUUENkQYZts5eTObXH8Cdmo-QbeaqU8lxLnuX9V5po9c6Kc8pIvqlmoniz_54hlp50QTX5EkScw-LWGVu_IyKh2rn3mTmKDIY9w00ONJyghAN4XIMmIQQLHQ5AgK0X4IgMTrIVrTRgh72R253iTP8RwAa5l5-dzo',
     sonicHeritage:

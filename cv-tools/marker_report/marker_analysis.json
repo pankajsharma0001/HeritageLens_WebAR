@@ -1,0 +1,78 @@
+{
+  "markers": [
+    {
+      "file": "face_0_front_spire.png",
+      "width": 1024,
+      "height": 1024,
+      "orb_keypoints": 1000,
+      "spatial_entropy": 0.843,
+      "rms_contrast": 0.604,
+      "laplacian_sharpness": 5490.4,
+      "trackability_score": 99.8,
+      "grade": "A",
+      "overlay_png": "cv-tools/marker_report/face_0_front_spire_keypoints.png"
+    },
+    {
+      "file": "face_1_mahabharata_beam.png",
+      "width": 1024,
+      "height": 1024,
+      "orb_keypoints": 1000,
+      "spatial_entropy": 0.816,
+      "rms_contrast": 0.557,
+      "laplacian_sharpness": 4147.4,
+      "trackability_score": 98.8,
+      "grade": "A",
+      "overlay_png": "cv-tools/marker_report/face_1_mahabharata_beam_keypoints.png"
+    },
+    {
+      "file": "face_2_plinth_sculpture.png",
+      "width": 1024,
+      "height": 1024,
+      "orb_keypoints": 1000,
+      "spatial_entropy": 0.892,
+      "rms_contrast": 0.604,
+      "laplacian_sharpness": 9787.6,
+      "trackability_score": 100.0,
+      "grade": "A",
+      "overlay_png": "cv-tools/marker_report/face_2_plinth_sculpture_keypoints.png"
+    },
+    {
+      "file": "face_3_colonnade_arches.png",
+      "width": 1024,
+      "height": 1024,
+      "orb_keypoints": 1000,
+      "spatial_entropy": 0.678,
+      "rms_contrast": 0.523,
+      "laplacian_sharpness": 4137.7,
+      "trackability_score": 93.2,
+      "grade": "A",
+      "overlay_png": "cv-tools/marker_report/face_3_colonnade_arches_keypoints.png"
+    }
+  ],
+  "cross_face_matches": {
+    "face_0_front_spire.png": {
+      "face_0_front_spire.png": null,
+      "face_1_mahabharata_beam.png": 3,
+      "face_2_plinth_sculpture.png": 2,
+      "face_3_colonnade_arches.png": 6
+    },
+    "face_1_mahabharata_beam.png": {
+      "face_0_front_spire.png": 1,
+      "face_1_mahabharata_beam.png": null,
+      "face_2_plinth_sculpture.png": 1,
+      "face_3_colonnade_arches.png": 0
+    },
+    "face_2_plinth_sculpture.png": {
+      "face_0_front_spire.png": 1,
+      "face_1_mahabharata_beam.png": 4,
+      "face_2_plinth_sculpture.png": null,
+      "face_3_colonnade_arches.png": 1
+    },
+    "face_3_colonnade_arches.png": {
+      "face_0_front_spire.png": 3,
+      "face_1_mahabharata_beam.png": 0,
+      "face_2_plinth_sculpture.png": 0,
+      "face_3_colonnade_arches.png": null
+    }
+  }
+}

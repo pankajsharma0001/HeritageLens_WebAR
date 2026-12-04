@@ -1,0 +1,5 @@
+file,width,height,orb_keypoints,spatial_entropy,rms_contrast,laplacian_sharpness,trackability_score,grade,overlay_png
+face_0_front_spire.png,1024,1024,1000,0.843,0.604,5490.4,99.8,A,cv-tools/marker_report/face_0_front_spire_keypoints.png
+face_1_mahabharata_beam.png,1024,1024,1000,0.816,0.557,4147.4,98.8,A,cv-tools/marker_report/face_1_mahabharata_beam_keypoints.png
+face_2_plinth_sculpture.png,1024,1024,1000,0.892,0.604,9787.6,100.0,A,cv-tools/marker_report/face_2_plinth_sculpture_keypoints.png
+face_3_colonnade_arches.png,1024,1024,1000,0.678,0.523,4137.7,93.2,A,cv-tools/marker_report/face_3_colonnade_arches_keypoints.png

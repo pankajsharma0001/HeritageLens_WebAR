@@ -8,7 +8,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { AlertTriangle, ArrowLeft, CloudSun, Compass, Footprints, Loader2 } from 'lucide-react'
+import { AlertTriangle, ArrowLeft, CloudSun, Compass, Footprints, Loader2, Scan } from 'lucide-react'
 
 import ModeSelect from '@/components/ui/ModeSelect'
 import PigeonGuidePanel from '@/components/tour/PigeonGuidePanel'
@@ -36,6 +36,8 @@ export default function VirtualTour() {
   const [waypointIndex, setWaypointIndex] = useState(0)
   const [guideTapSignal, setGuideTapSignal] = useState(0)
   const [hotspotSignal, setHotspotSignal] = useState(null)
+  const [sfmOn, setSfmOn] = useState(false)
+  const [sfmLoading, setSfmLoading] = useState(false)
   const [errorMsg, setErrorMsg] = useState('')
 
   function applySessionDefaults(data) {
@@ -102,6 +104,18 @@ export default function VirtualTour() {
     setMoveMode(nextMode)
     setPreference('tour.moveMode', nextMode)
     controllerRef.current?.setMoveMode(nextMode)
+  }
+
+  async function handleToggleSfm() {
+    if (!controllerRef.current || sfmLoading) return
+    const next = !sfmOn
+    setSfmLoading(true)
+    try {
+      const active = await controllerRef.current.setSfmMode(next)
+      setSfmOn(Boolean(active))
+    } finally {
+      setSfmLoading(false)
+    }
   }
 
   async function handleStartTour() {
@@ -190,6 +204,26 @@ export default function VirtualTour() {
               onChange={handleMoveModeChange}
               icon={Footprints}
             />
+            <button
+              type="button"
+              onClick={handleToggleSfm}
+              disabled={sfmLoading}
+              aria-pressed={sfmOn}
+              className={`
+                inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold
+                backdrop-blur-md border transition-all active:scale-95 cursor-pointer
+                ${sfmOn
+                  ? 'bg-brand/90 text-white border-[#ffd9a8]/70 shadow-[0_0_16px_rgba(200,114,46,0.45)]'
+                  : 'bg-[#120e0b]/75 text-[#f5efe6] border-[#ffd9a8]/30 hover:bg-[#1e160f]/90'}
+              `}
+            >
+              {sfmLoading ? (
+                <Loader2 size={13} className="animate-spin" aria-hidden="true" />
+              ) : (
+                <Scan size={13} className={sfmOn ? 'text-white' : 'text-[#ffd9a8]'} aria-hidden="true" />
+              )}
+              <span>SfM</span>
+            </button>
           </div>
 
           <PigeonGuidePanel

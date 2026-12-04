@@ -34,6 +34,7 @@ export const HERITAGE_COLLECTIONS = [
     },
     detailBadge: 'UNESCO WORLD HERITAGE SITE',
     image: SITE_IMAGES.collection.krishnaMandir,
+    gallery: SITE_IMAGES.collection.krishnaGallery,
     actionLabel: 'View in 3D',
     actionHref: '/collection/krishna-mandir',
     historicalSummary: [

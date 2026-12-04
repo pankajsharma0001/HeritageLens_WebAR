@@ -35,6 +35,14 @@ import {
 } from '@/tour/guide-brain'
 import { getPreference, setPreference } from '@/utils/preferences'
 
+const HOTSPOT_PHOTOS = {
+  garuda: '/assets/photos/krishna-mandir/hotspot-garuda.jpg',
+  shrine: '/assets/photos/krishna-mandir/hotspot-shrine.jpg',
+  mahabharata: '/assets/photos/krishna-mandir/hotspot-mahabharata.jpg',
+  ramayana: '/assets/photos/krishna-mandir/hotspot-ramayana.jpg',
+  pinnacles: '/assets/photos/krishna-mandir/hotspot-pinnacles.jpg',
+}
+
 let nextThoughtId = 1
 const VALID_LANGS = ['en', 'ne']
 
@@ -91,6 +99,7 @@ export default function PigeonGuidePanel({
     followUps: ['Tell me about this spot', 'Guide me to next stop →', 'Quiz me!'],
     quizOptions: null,
     quizAnswered: false,
+    photo: null,
     skipThinking: true,
   }))
 
@@ -296,6 +305,7 @@ export default function PigeonGuidePanel({
         followUps: reply.followUps || [],
         quizOptions: null,
         quizAnswered: false,
+        photo: HOTSPOT_PHOTOS[hotspotSignal.id] || null,
         skipThinking: false,
       })
       if (voiceOn) speakText(reply.text, lang)
@@ -318,6 +328,7 @@ export default function PigeonGuidePanel({
   }
 
   function showPariReply(reply, activeLang = lang) {
+    const hotspotId = reply.action?.type === 'hotspot' ? reply.action.id : null
     setBubbleVisible(true)
     setThought({
       id: nextThoughtId++,
@@ -325,6 +336,7 @@ export default function PigeonGuidePanel({
       followUps: reply.followUps || [],
       quizOptions: reply.quizOptions || null,
       quizAnswered: false,
+      photo: hotspotId ? (HOTSPOT_PHOTOS[hotspotId] || null) : null,
       skipThinking: false,
     })
     applyGuideAction(reply)
@@ -548,6 +560,18 @@ export default function PigeonGuidePanel({
                 </button>
               </div>
             </div>
+
+            {/* Real on-site Patan architectural photo when inspecting a hotspot */}
+            {!isThinking && thought.photo && (
+              <div className="mb-2.5 overflow-hidden rounded-2xl border border-[#ffd9a8]/25 bg-black/40">
+                <img
+                  src={thought.photo}
+                  alt="Krishna Mandir"
+                  loading="lazy"
+                  className="w-full h-28 object-cover object-center block"
+                />
+              </div>
+            )}
 
             {/* Animated Thinking Wave OR Slow Typewriter Speech */}
             <div

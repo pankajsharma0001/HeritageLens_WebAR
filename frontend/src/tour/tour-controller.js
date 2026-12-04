@@ -401,6 +401,8 @@ export class TourController {
     group.updateMatrix();
     this.scene.add(group);
     this._temple = group;
+    this._sfmPoints = null;
+    this._sfmMode = false;
 
     this._templeCenter.set(0, TOUR_CONFIG.scene.templeHeight * 0.5, 0);
     console.info(`[tour] temple batched: ${originalDraws} → ${batchedDraws} draw calls (tier=${this._tier})`);
@@ -721,6 +723,54 @@ export class TourController {
 
   getCurrentWaypointIndex() {
     return this.nav ? this.nav.move.index : 0;
+  }
+
+  /**
+   * Toggle between the textured 3D temple mesh and the real 164-camera COLMAP
+   * Structure-from-Motion (SfM) point cloud. Lazy-loads `/assets/models/krishna-sfm.bin`
+   * on first activation and caps vertex draw range on low-end GPUs (1 draw call).
+   */
+  async setSfmMode(enabled) {
+    this._sfmMode = !!enabled;
+    if (this._sfmMode && !this._sfmPoints) {
+      try {
+        const res = await fetch('/assets/models/krishna-sfm.bin');
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const buf = await res.arrayBuffer();
+        const count = new DataView(buf).getUint32(0, true);
+        const pos = new Float32Array(buf, 4, count * 3);
+        const col = new Uint8Array(buf, 4 + count * 12, count * 3);
+
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+        geo.setAttribute('color', new THREE.BufferAttribute(col, 3, true));
+        // Points are pre-shuffled so low-end tier draws an evenly distributed 15k subset (1 draw call)
+        const maxPts = this._tier === 'low' ? Math.min(count, 15000) : count;
+        geo.setDrawRange(0, maxPts);
+        geo.computeBoundingSphere();
+
+        const mat = new THREE.PointsMaterial({
+          vertexColors: true,
+          size: this._tier === 'low' ? 0.085 : 0.068,
+          sizeAttenuation: true,
+        });
+        const cloud = new THREE.Points(geo, mat);
+        cloud.name = 'KrishnaMandirSfM';
+        cloud.matrixAutoUpdate = false;
+        cloud.updateMatrix();
+        this.scene.add(cloud);
+        this._sfmPoints = cloud;
+        console.info(`[tour/sfm] loaded COLMAP point cloud (${maxPts}/${count} pts, tier=${this._tier})`);
+      } catch (err) {
+        console.warn('[tour/sfm] failed to load point cloud:', err.message);
+        this._sfmMode = false;
+        return false;
+      }
+    }
+
+    if (this._temple) this._temple.visible = !this._sfmMode;
+    if (this._sfmPoints) this._sfmPoints.visible = this._sfmMode;
+    return this._sfmMode;
   }
 
   guideFeed() { this.guide?.feed(); }

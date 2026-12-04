@@ -15,34 +15,47 @@ const { THREE } = await loadTourDependencies()
  * Normalized coordinates relative to `templeHeight` (default 12m), so hotspots
  * scale accurately if `TOUR_CONFIG.scene.templeHeight` changes.
  */
+export const HOTSPOT_PHOTOS = {
+  garuda: '/assets/photos/krishna-mandir/hotspot-garuda.jpg',
+  shrine: '/assets/photos/krishna-mandir/hotspot-shrine.jpg',
+  mahabharata: '/assets/photos/krishna-mandir/hotspot-mahabharata.jpg',
+  ramayana: '/assets/photos/krishna-mandir/hotspot-ramayana.jpg',
+  pinnacles: '/assets/photos/krishna-mandir/hotspot-pinnacles.jpg',
+}
+
 export const KRISHNA_HOTSPOTS = [
   {
     id: 'garuda',
     query: 'Tell me about the Garuda pillar',
+    photo: HOTSPOT_PHOTOS.garuda,
     pos: [0.0, 0.28, 0.50],
     pariHover: [0.14, 0.30, 0.62],
   },
   {
     id: 'shrine',
     query: 'What is inside the three floors?',
+    photo: HOTSPOT_PHOTOS.shrine,
     pos: [0.0, 0.27, 0.30],
     pariHover: [0.16, 0.28, 0.44],
   },
   {
     id: 'mahabharata',
     query: 'Tell me about the stone carvings',
+    photo: HOTSPOT_PHOTOS.mahabharata,
     pos: [0.18, 0.38, 0.31],
     pariHover: [0.30, 0.38, 0.44],
   },
   {
     id: 'ramayana',
     query: 'Tell me about the Ramayana frieze',
+    photo: HOTSPOT_PHOTOS.ramayana,
     pos: [-0.17, 0.56, 0.27],
     pariHover: [-0.29, 0.54, 0.40],
   },
   {
     id: 'pinnacles',
     query: 'Tell me about the architecture and pinnacles',
+    photo: HOTSPOT_PHOTOS.pinnacles,
     pos: [0.0, 0.86, 0.08],
     pariHover: [0.22, 0.78, 0.28],
   },

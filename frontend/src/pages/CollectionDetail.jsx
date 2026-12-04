@@ -59,6 +59,7 @@ export default function CollectionDetail() {
   const { showToast } = useToast()
 
   const [startingAr, setStartingAr] = useState(false)
+  const [activePhotoIdx, setActivePhotoIdx] = useState(0)
   const item = getCollectionById(id)
 
   if (!item) {
@@ -79,6 +80,8 @@ export default function CollectionDetail() {
   }
 
   const displayTitle = item.detailTitle || item.title
+  const gallery = item.gallery?.length ? item.gallery : [item.image]
+  const activeImage = gallery[activePhotoIdx] || item.image
 
   /** Connect to backend AR API (/api/config + /api/weather) and launch AR */
   async function handleStartAR() {
@@ -124,9 +127,9 @@ export default function CollectionDetail() {
           className="relative lg:col-span-7 min-h-[340px] sm:min-h-[440px] lg:min-h-0 lg:h-full overflow-hidden bg-[#1a0f0a]"
         >
           <HeritageImage
-            src={item.image}
+            src={activeImage}
             alt={displayTitle}
-            className="absolute inset-0 w-full h-full object-cover object-center"
+            className="absolute inset-0 w-full h-full object-cover object-center transition-all duration-300"
           />
 
           {/* Subtle top-left Back button */}
@@ -142,6 +145,27 @@ export default function CollectionDetail() {
             <ArrowLeft size={14} aria-hidden="true" />
             Collection
           </Link>
+
+          {/* Real on-site Patan photo switcher strip */}
+          {gallery.length > 1 && (
+            <div className="absolute bottom-4 left-4 right-4 z-10 flex items-center justify-center gap-2 overflow-x-auto pb-1">
+              {gallery.map((src, idx) => (
+                <button
+                  key={src}
+                  type="button"
+                  onClick={() => setActivePhotoIdx(idx)}
+                  aria-label={`${displayTitle} ${idx + 1}`}
+                  className={`relative w-12 h-9 sm:w-14 sm:h-10 rounded-lg overflow-hidden shrink-0 border-2 transition-all cursor-pointer ${
+                    idx === activePhotoIdx
+                      ? 'border-[#ffd9a8] scale-105 shadow-lg'
+                      : 'border-white/30 opacity-75 hover:opacity-100'
+                  }`}
+                >
+                  <img src={src} alt="" className="w-full h-full object-cover block" />
+                </button>
+              ))}
+            </div>
+          )}
         </section>
 
         {/* ── Right Information Panel (only this panel scrolls) ── */}
