@@ -34,13 +34,14 @@ import {
   WAYPOINT_STORIES,
 } from '@/tour/guide-brain'
 import { getPreference, setPreference } from '@/utils/preferences'
+import { assetUrl } from '@/utils/assetUrl'
 
 const HOTSPOT_PHOTOS = {
-  garuda: '/assets/photos/krishna-mandir/hotspot-garuda.jpg',
-  shrine: '/assets/photos/krishna-mandir/hotspot-shrine.jpg',
-  mahabharata: '/assets/photos/krishna-mandir/hotspot-mahabharata.jpg',
-  ramayana: '/assets/photos/krishna-mandir/hotspot-ramayana.jpg',
-  pinnacles: '/assets/photos/krishna-mandir/hotspot-pinnacles.jpg',
+  garuda: assetUrl('/assets/photos/krishna-mandir/hotspot-garuda.jpg'),
+  shrine: assetUrl('/assets/photos/krishna-mandir/hotspot-shrine.jpg'),
+  mahabharata: assetUrl('/assets/photos/krishna-mandir/hotspot-mahabharata.jpg'),
+  ramayana: assetUrl('/assets/photos/krishna-mandir/hotspot-ramayana.jpg'),
+  pinnacles: assetUrl('/assets/photos/krishna-mandir/hotspot-pinnacles.jpg'),
 }
 
 let nextThoughtId = 1

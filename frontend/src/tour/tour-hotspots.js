@@ -8,6 +8,7 @@
  */
 
 import { loadTourDependencies } from '@/ar/deps'
+import { assetUrl } from '@/utils/assetUrl'
 
 const { THREE } = await loadTourDependencies()
 
@@ -16,11 +17,11 @@ const { THREE } = await loadTourDependencies()
  * scale accurately if `TOUR_CONFIG.scene.templeHeight` changes.
  */
 export const HOTSPOT_PHOTOS = {
-  garuda: '/assets/photos/krishna-mandir/hotspot-garuda.jpg',
-  shrine: '/assets/photos/krishna-mandir/hotspot-shrine.jpg',
-  mahabharata: '/assets/photos/krishna-mandir/hotspot-mahabharata.jpg',
-  ramayana: '/assets/photos/krishna-mandir/hotspot-ramayana.jpg',
-  pinnacles: '/assets/photos/krishna-mandir/hotspot-pinnacles.jpg',
+  garuda: assetUrl('/assets/photos/krishna-mandir/hotspot-garuda.jpg'),
+  shrine: assetUrl('/assets/photos/krishna-mandir/hotspot-shrine.jpg'),
+  mahabharata: assetUrl('/assets/photos/krishna-mandir/hotspot-mahabharata.jpg'),
+  ramayana: assetUrl('/assets/photos/krishna-mandir/hotspot-ramayana.jpg'),
+  pinnacles: assetUrl('/assets/photos/krishna-mandir/hotspot-pinnacles.jpg'),
 }
 
 export const KRISHNA_HOTSPOTS = [

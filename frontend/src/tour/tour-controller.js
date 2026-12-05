@@ -36,6 +36,7 @@ import { TourSurroundings } from './tour-surroundings.js'; // [SURROUNDINGS]
 import { TourEnvironment } from './tour-environment.js';   // [WEATHER] procedural sky/ground/rain (matches WebAR)
 import { TourHotspots } from './tour-hotspots.js';
 import { EvalTelemetry } from '@/utils/eval-telemetry';
+import { assetUrl } from '@/utils/assetUrl';
 import { buildBatchedStaticGroup, loadCachedGLTF } from './model-cache.js';
 
 export class TourController {
@@ -752,7 +753,7 @@ export class TourController {
     this._sfmMode = !!enabled;
     if (this._sfmMode && !this._sfmPoints) {
       try {
-        const res = await fetch('/assets/models/krishna-sfm.bin');
+        const res = await fetch(assetUrl('/assets/models/krishna-sfm.bin'));
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const buf = await res.arrayBuffer();
         const count = new DataView(buf).getUint32(0, true);

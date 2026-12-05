@@ -11,7 +11,9 @@
  *   • Authentic close-up Pari coos & ambient courtyard flock coos
  */
 
-const AUDIO_BASE = '/assets/audio/pigeons';
+import { assetUrl } from '@/utils/assetUrl';
+
+const AUDIO_BASE = assetUrl('/assets/audio/pigeons');
 
 const BANK = {
   takeoff: ['takeoff-1.mp3', 'takeoff-2.mp3', 'takeoff-3.mp3'],

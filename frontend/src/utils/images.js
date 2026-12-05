@@ -22,20 +22,22 @@
 // import sonicHeritageImg from '@/assets/images/sonic-heritage.png'
 // import sacredThangkaImg from '@/assets/images/sacred-thangka.png'
 
+import { assetUrl } from '@/utils/assetUrl'
+
 export const SITE_IMAGES = {
   hero:
     'https://images.unsplash.com/photo-1573408301185-9519f94a2fc8?w=1400&q=85&auto=format&fit=crop',
 
   collection: {
-    krishnaMandir: '/assets/photos/krishna-mandir/hero-front.jpg',
+    krishnaMandir: assetUrl('/assets/photos/krishna-mandir/hero-front.jpg'),
     krishnaGallery: [
-      '/assets/photos/krishna-mandir/hero-front.jpg',
-      '/assets/photos/krishna-mandir/hotspot-shrine.jpg',
-      '/assets/photos/krishna-mandir/hotspot-mahabharata.jpg',
-      '/assets/photos/krishna-mandir/hotspot-ramayana.jpg',
-      '/assets/photos/krishna-mandir/hotspot-pinnacles.jpg',
-      '/assets/photos/krishna-mandir/hotspot-garuda.jpg',
-      '/assets/photos/krishna-mandir/gallery-plinth.jpg',
+      assetUrl('/assets/photos/krishna-mandir/hero-front.jpg'),
+      assetUrl('/assets/photos/krishna-mandir/hotspot-shrine.jpg'),
+      assetUrl('/assets/photos/krishna-mandir/hotspot-mahabharata.jpg'),
+      assetUrl('/assets/photos/krishna-mandir/hotspot-ramayana.jpg'),
+      assetUrl('/assets/photos/krishna-mandir/hotspot-pinnacles.jpg'),
+      assetUrl('/assets/photos/krishna-mandir/hotspot-garuda.jpg'),
+      assetUrl('/assets/photos/krishna-mandir/gallery-plinth.jpg'),
     ],
     goldenWindow:
       'https://lh3.googleusercontent.com/aida-public/AB6AXuBlforiBhHgRxvY9RW0hlVLyHB93z5OYyt-vqUM7qi8y1mWxSqozSwEsNDav6HKeuZBIIhbyLdSN-hjfsIeZUmsXpMxzPu1yffKuOn2Yy7h2IUTUUENkQYZts5eTObXH8Cdmo-QbeaqU8lxLnuX9V5po9c6Kc8pIvqlmoniz_54hlp50QTX5EkScw-LWGVu_IyKh2rn3mTmKDIY9w00ONJyghAN4XIMmIQQLHQ5AgK0X4IgMTrIVrTRgh72R253iTP8RwAa5l5-dzo',

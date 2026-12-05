@@ -17,6 +17,7 @@ import { loadTourDependencies } from '@/ar/deps';
 import { PigeonAnimator } from './pigeon-animator.js';
 import { PigeonAudio } from './pigeon-audio.js';
 import { loadCachedGLTF } from './model-cache.js';
+import { assetUrl } from '@/utils/assetUrl';
 
 const { THREE, GLTFLoader, skeletonClone } = await loadTourDependencies();
 
@@ -109,7 +110,7 @@ export class PigeonGuide {
   }
 
   async spawn() {
-    const modelPath = this.cfg.pigeons?.model || '/assets/models/pigeon.glb';
+    const modelPath = assetUrl(this.cfg.pigeons?.model || '/assets/models/pigeon.glb');
     try {
       const gltf = await loadCachedGLTF(GLTFLoader, modelPath);
       const root = skeletonClone(gltf.scene);

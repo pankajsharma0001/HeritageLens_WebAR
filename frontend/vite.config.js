@@ -11,6 +11,8 @@ import { defineConfig } from 'vite'
  *   dev server never shows CORS issues with the self-signed cert.
  */
 export default defineConfig({
+  base: process.env.VITE_BASE || '/',
+
   plugins: [
     react(),
     tailwindcss(),

@@ -1,16 +1,15 @@
 /**
  * API Service Layer
  * -----------------
- * Thin wrapper around `fetch` that talks to the Express backend.
- * All paths are relative so the Vite proxy transparently forwards them in dev,
- * and they resolve to the same origin in production.
- *
- * Usage:
- *   import { weatherApi, configApi } from '@/services/api'
- *   const env = await weatherApi.get()
+ * Talks to the Express backend in dev/server mode, and seamlessly switches to
+ * bundled static JSON + direct Open-Meteo browser fetch when hosted on static
+ * platforms like GitHub Pages (`VITE_STATIC_MODE=true`).
  */
 
 import { API_BASE } from '@/utils/constants'
+import { assetUrl, rewriteAssetUrls } from '@/utils/assetUrl'
+
+const STATIC_MODE = import.meta.env.VITE_STATIC_MODE === 'true'
 
 /** Generic fetch helper — throws on non-2xx responses. */
 async function request(path, options = {}) {
@@ -28,35 +27,105 @@ async function request(path, options = {}) {
   return res.json()
 }
 
+/* ------------------------------------------------------------------
+   Direct Open-Meteo mapper for static hosting (mirrors backend/routes/weather.js)
+------------------------------------------------------------------ */
+const clamp01 = (v) => Math.min(1, Math.max(0, v))
+const lerp = (a, b, t) => a + (b - a) * clamp01(t)
+const hexToRgb = (hex) => ({
+  r: ((hex >> 16) & 255) / 255,
+  g: ((hex >> 8) & 255) / 255,
+  b: (hex & 255) / 255,
+})
+const mixHex = (hexA, hexB, t) => {
+  const a = hexToRgb(hexA)
+  const b = hexToRgb(hexB)
+  const f = clamp01(t)
+  return { r: a.r + (b.r - a.r) * f, g: a.g + (b.g - a.g) * f, b: a.b + (b.b - a.b) * f }
+}
+
+let _staticWeatherCache = null
+
+async function fetchDirectOpenMeteo() {
+  if (_staticWeatherCache && Date.now() - _staticWeatherCache.ts < 600000) {
+    return { ..._staticWeatherCache.data, cached: true }
+  }
+  const url =
+    'https://api.open-meteo.com/v1/forecast?latitude=27.6727&longitude=85.3253'
+    + '&current=temperature_2m,is_day,cloud_cover,weather_code&timezone=Asia%2FKathmandu'
+  const res = await fetch(url, { signal: AbortSignal.timeout ? AbortSignal.timeout(7000) : undefined })
+  if (!res.ok) throw new Error(`Open-Meteo HTTP ${res.status}`)
+  const json = await res.json()
+  const cur = json.current ?? {}
+  const isDay = cur.is_day === 1
+  const cloud = clamp01((cur.cloud_cover ?? 0) / 100)
+  const code = cur.weather_code ?? 0
+  const precip = code >= 51 && code <= 99
+
+  const data = !isDay
+    ? {
+        isDay,
+        cloud,
+        precip,
+        ambientIntensity: lerp(0.35, 0.2, cloud),
+        ambientColor: hexToRgb(0x2a3550),
+        sunIntensity: lerp(0.4, 0.15, cloud),
+        sunColor: hexToRgb(0x9fb4ff),
+        skyColor: mixHex(0x0b1026, 0x1b2138, cloud),
+        audioToneFactor: precip ? 0.6 : 0.85,
+      }
+    : {
+        isDay,
+        cloud,
+        precip,
+        ambientIntensity: lerp(0.75, 0.45, cloud),
+        ambientColor: mixHex(0xffffff, 0xbfc6cf, cloud),
+        sunIntensity: lerp(1.6, 0.5, cloud),
+        sunColor: mixHex(0xfff2d6, 0xc9ccd2, cloud),
+        skyColor: mixHex(0x87b7e8, 0x9aa4ad, cloud),
+        audioToneFactor: precip ? 0.7 : 1.0,
+      }
+
+  _staticWeatherCache = { data, ts: Date.now() }
+  return data
+}
+
+async function fetchStaticJson(relPath) {
+  const res = await fetch(assetUrl(relPath), { headers: { Accept: 'application/json' } })
+  if (!res.ok) throw new Error(`Static JSON ${res.status}: ${relPath}`)
+  return rewriteAssetUrls(await res.json())
+}
+
 /** GET /api/weather — SceneEnv object (live Patan conditions). */
 export const weatherApi = {
-  get: () => request('/api/weather'),
+  get: () => (STATIC_MODE ? fetchDirectOpenMeteo() : request('/api/weather')),
 }
 
 /** GET /api/config — Full APP_CONFIG as plain JSON. */
 export const configApi = {
-  get: () => request('/api/config'),
+  get: async () => {
+    if (STATIC_MODE) return fetchStaticJson('/static-api/config.json')
+    return rewriteAssetUrls(await request('/api/config'))
+  },
 }
 
 /** GET /api/tour — Virtual Tour config + shared app config. */
 export const tourApi = {
   async getSessionData() {
-    const { tourConfig, appConfig } = await request('/api/tour')
+    const { tourConfig, appConfig } = STATIC_MODE
+      ? await fetchStaticJson('/static-api/tour.json')
+      : rewriteAssetUrls(await request('/api/tour'))
     let weather = null
     try {
       weather = await weatherApi.get()
     } catch {
-      // Weather is optional for tour startup; keep going with backend config.
+      // Weather is optional for tour startup; keep going with config.
     }
     return { tourConfig, appConfig, weather }
   },
 }
 
-/**
- * AR Session API — fetches the backend AR configuration (`/api/config`)
- * and live Patan weather (`/api/weather`, non-blocking fallback) so the
- * frontend Start AR flow is driven directly by the backend.
- */
+/** AR Session API — fetches AR config + live Patan weather (non-blocking fallback). */
 export const arApi = {
   async getSessionData() {
     const config = await configApi.get()
@@ -64,21 +133,23 @@ export const arApi = {
     try {
       weather = await weatherApi.get()
     } catch {
-      // Weather is optional for AR startup; keep going with backend config.
+      // Weather is optional for AR startup; keep going with config.
     }
     return { config, weather }
   },
 }
 
-/** POST /api/guide/ask — Grounded bilingual RAG query for Pari the pigeon guide. */
+/** POST /api/guide/ask — Grounded bilingual RAG query (instant local fallback on static hosting). */
 export const guideApi = {
-  ask: (payload) =>
-    request('/api/guide/ask', {
+  ask: (payload) => {
+    if (STATIC_MODE) return Promise.resolve({ matched: false })
+    return request('/api/guide/ask', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
       signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout
         ? AbortSignal.timeout(2500)
         : undefined,
-    }),
+    })
+  },
 }

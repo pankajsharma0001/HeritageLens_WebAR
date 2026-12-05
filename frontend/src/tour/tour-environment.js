@@ -31,6 +31,7 @@
 import { loadTourDependencies } from '@/ar/deps';
 import { CONFIG, TOUR_CONFIG } from './runtime-config.js';
 import { computePatanSkyEphemeris } from './ephemeris.js';
+import { assetUrl } from '@/utils/assetUrl';
 
 const { THREE } = await loadTourDependencies();
 
@@ -386,7 +387,7 @@ export class TourEnvironment {
     // Load real 512x512 Patan flagstone texture asynchronously (43 KB, single tap, low-end safe)
     try {
       const loader = new THREE.TextureLoader();
-      loader.load('/assets/textures/patan-flagstone.jpg', (tex) => {
+      loader.load(assetUrl('/assets/textures/patan-flagstone.jpg'), (tex) => {
         tex.wrapS = THREE.RepeatWrapping;
         tex.wrapT = THREE.RepeatWrapping;
         tex.generateMipmaps = true;
