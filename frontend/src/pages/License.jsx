@@ -15,6 +15,7 @@ const ATTRIBUTIONS = [
   { name: 'MindAR.js', license: 'MIT', origin: 'hiukim/mind-ar-js' },
   { name: 'Open-Meteo API', license: 'CC-BY-4.0', origin: 'open-meteo.com' },
   { name: 'Pigeon 3D Model (Pari)', license: 'CC-BY-4.0', origin: 'Sketchfab / glTF 2.0' },
+  { name: 'Ambient & Weather Audio', license: 'BBC RemArc', origin: 'BBC Sound Effects (Non-Commercial / Educational)' },
   { name: 'Patan Durbar Square Corpus', license: 'Public Domain', origin: 'UNESCO / DOA Nepal' },
 ]
 

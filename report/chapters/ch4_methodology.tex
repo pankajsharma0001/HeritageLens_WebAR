@@ -1,0 +1,274 @@
+\chapter{Methodology}
+
+\section{Overall System Architecture}
+HeritageLens is engineered as a modular four-tier pipeline separating offline computer-vision preparation from real-time browser execution. Figure~\ref{fig:sys_arch} illustrates the end-to-end architecture connecting Patan fieldwork photography, the Python/OpenCV \& COLMAP lab, the React + Three.js + MindAR browser client, and lightweight backend/static cloud services.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+    scale=0.82, transform shape,
+    >=Stealth,
+    box/.style={draw=ioeBlue, fill=ioeLightBlue, rounded corners=3pt, thick, align=center, minimum height=0.95cm, font=\scriptsize},
+    cvbox/.style={draw=ioeGreen, fill=ioeLightGreen, rounded corners=3pt, thick, align=center, minimum height=0.95cm, font=\scriptsize},
+    cloudbox/.style={draw=ioeGold, fill=ioeLightGold, rounded corners=3pt, thick, align=center, minimum height=0.95cm, font=\scriptsize},
+    grp/.style={draw=ioeGray, dashed, rounded corners=5pt, inner sep=7pt},
+    arr/.style={->, thick, ioeBlue!80!black}
+]
+    % Row 1: Offline CV & Photogrammetry Lab
+    \node[cvbox, minimum width=3.1cm] (field) at (0, 4.7) {\textbf{Patan Fieldwork}\\181 OnePlus 15R Photos\\($4096\times 3072$)};
+    \node[cvbox, minimum width=3.3cm] (audit) at (4.5, 4.7) {\textbf{OpenCV CV Lab}\\Dataset Audit, ORB Marker\\Scoring \& Visual Loc.};
+    \node[cvbox, minimum width=3.4cm] (colmap) at (9.3, 4.7) {\textbf{COLMAP SfM Pipeline}\\164-Cam Ring, Cornice\\Leveling $\to$ \texttt{439 KB .bin}};
+
+    \draw[arr, ioeGreen] (field) -- (audit);
+    \draw[arr, ioeGreen] (audit) -- (colmap);
+
+    % Row 2: Browser WebAR & Virtual Tour Engine
+    \node[box, minimum width=3.1cm] (mindar) at (0, 1.35) {\textbf{Physical Rig + MindAR}\\4-Face \texttt{targets.mind}\\Live Camera Feed};
+    \node[box, minimum width=3.3cm] (ipcv) at (4.5, 1.35) {\textbf{Browser IPCV Engine}\\$SE(3)$ Pose Fusion, One-Euro,\\$2.4\,\text{s}$ IMU, $4\,\text{Hz}$ Light};
+    \node[box, minimum width=3.4cm] (webgl) at (9.3, 1.35) {\textbf{Three.js WebGL + Audio}\\Batched Mesh, SfM Morph,\\Ephemeris, Doppler Pigeons};
+
+    \draw[arr] (mindar) -- (ipcv);
+    \draw[arr] (ipcv) -- (webgl);
+
+    % Row 3: Services & Output
+    \node[cloudbox, minimum width=3.1cm] (weather) at (0, -1.55) {\textbf{Live Patan Data}\\Open-Meteo API\\($27.67^\circ$N, $85.33^\circ$E)};
+    \node[cloudbox, minimum width=3.3cm] (pari) at (4.5, -1.55) {\textbf{Bilingual RAG Guide}\\Pari EN/Nepali Voice,\\TTS \& 5 3D Hotspots};
+    \node[cloudbox, minimum width=3.4cm] (deploy) at (9.3, -1.55) {\textbf{Delivery \& Telemetry}\\Express HTTPS / GitHub\\Pages + \texttt{?eval=1} CSV};
+
+    % Cross-layer links
+    \draw[arr, ioeGreen!80!black] (audit.south) -- ++(0,-0.45) -| (mindar.north);
+    \draw[arr, ioeGreen!80!black] (colmap.south) -- (webgl.north);
+    \draw[arr, ioeGold!90!black] (weather.north) -- ++(0,0.45) -| (webgl.south west);
+    \draw[arr, ioeGold!90!black] (pari.north) -- ++(0,0.45) -| (webgl.south);
+    \draw[arr, ioeGold!90!black] (webgl.south east) -- (deploy.north east);
+
+    % Layer background boxes
+    \begin{scope}[on background layer]
+        \node[grp, fill=ioeLightGreen!25, fit=(field)(audit)(colmap), label={[font=\scriptsize\bfseries, text=ioeGreen]above:Layer 1: Offline Computer Vision \& Photogrammetry Lab (\texttt{cv-tools/})}] {};
+        \node[grp, fill=ioeLightBlue!25, fit=(mindar)(ipcv)(webgl), label={[font=\scriptsize\bfseries, text=ioeBlue]above:Layer 2: Browser Real-Time WebAR \& Digital Twin Engine (React 19 + WebGL)}] {};
+        \node[grp, fill=ioeLightGold!25, fit=(weather)(pari)(deploy), label={[font=\scriptsize\bfseries, text=ioeGold!90!black]below:Layer 3: Live Environmental APIs, Grounded RAG \& Deployment / Evaluation}] {};
+    \end{scope}
+\end{tikzpicture}
+\caption{End-to-end layered architecture of HeritageLens spanning offline CV/SfM preparation, browser-based IPCV tracking, real-time WebGL rendering, and live data services.}
+\label{fig:sys_arch}
+\end{figure}
+
+\section{Patan Fieldwork Dataset Acquisition and Quality Audit}
+An authentic multi-view photographic survey of Krishna Mandir was conducted on site at Patan Durbar Square using a OnePlus 15R smartphone ($f = 5.59\,\text{mm}$, $4096 \times 3072$ resolution) walking a complete $360^\circ$ loop around the monument at eye-level and upward-tilted cornice angles. A total of $184$ raw files were collected.
+
+Before photogrammetry or marker synthesis, all raw captures were processed by our automated Python/OpenCV auditing tool (\texttt{cv-tools/audit\_dataset.py}), summarized in Algorithm~\ref{alg:audit}. The pipeline verifies JPEG integrity, reads EXIF camera metadata, evaluates Laplacian sharpness variance, 8-bit mean luminance, RMS contrast, and ORB keypoint saturation ($N_{\max} = 1000$), automatically rejecting corrupt or severely degraded captures before emitting a verified manifest (\texttt{sfm\_manifest.txt}) for COLMAP.
+
+\begin{algorithm}[H]
+\caption{Automated Multi-View Heritage Dataset Audit and SfM Filtering}
+\label{alg:audit}
+\begin{algorithmic}[1]
+\Require Raw fieldwork directory $\mathcal{F} = \{f_1, \dots, f_N\}$, sharpness floor $\tau_s = 120$, luma range $[35, 225]$
+\Ensure Cleaned manifest $\mathcal{M}_{\text{sfm}}$, quality report JSON/CSV
+\State $\mathcal{M}_{\text{sfm}} \gets \emptyset$, $\mathcal{C}_{\text{corrupt}} \gets \emptyset$
+\ForAll{file $f_k \in \mathcal{F}$}
+    \State $I \gets \text{DecodeImage}(f_k)$
+    \If{$I = \text{null}$ \textbf{or} $\text{width}(I) < 640$}
+        \State $\mathcal{C}_{\text{corrupt}} \gets \mathcal{C}_{\text{corrupt}} \cup \{f_k\}$; \textbf{continue}
+    \EndIf
+    \State $G \gets \text{ResizeGray}(I, \text{maxDim}=1280)$
+    \State $s_k \gets \text{Var}(\nabla^2 G)$, \quad $\mu_k \gets \text{Mean}(G)$, \quad $c_k \gets \text{Std}(G)/(\mu_k + \varepsilon)$
+    \State $K_k \gets \text{ORB.detect}(G, N_{\max}=1000)$
+    \If{$s_k \ge \tau_s$ \textbf{and} $35 \le \mu_k \le 225$ \textbf{and} $|K_k| \ge 400$}
+        \State $\mathcal{M}_{\text{sfm}} \gets \mathcal{M}_{\text{sfm}} \cup \{f_k\}$
+    \EndIf
+\EndFor
+\State \Return $\mathcal{M}_{\text{sfm}}, \mathcal{C}_{\text{corrupt}}$
+\end{algorithmic}
+\end{algorithm}
+
+To verify whether real Krishna Mandir facades provide sufficient visual distinctiveness for future markerless localization, \texttt{cv-tools/visual\_localizer.py} builds an ORB descriptor index across all $181$ valid images and executes a $30$-query leave-one-out retrieval benchmark using BFMatcher, Lowe's ratio test ($\tau = 0.76$), and RANSAC homography verification.
+
+\section{Custom 4-Face Marker Design and OpenCV Evaluation}
+Rather than printing generic black-and-white QR-style fiducials that clash with heritage aesthetics, four distinct $1024 \times 1024$ architectural detail textures were curated directly from our authentic Krishna Mandir fieldwork photographs corresponding to the four cardinal sides of the physical rig:
+\begin{enumerate}[label=(\arabic*)]
+    \item \textbf{Face 0 (\texttt{face\_0\_front\_spire.png}):} Front shikhara tower and gilded pinnacle elevation ($0^\circ$).
+    \item \textbf{Face 1 (\texttt{face\_1\_mahabharata\_beam.png}):} East carved sandstone \textit{Mahabharata} frieze beam ($+90^\circ$).
+    \item \textbf{Face 2 (\texttt{face\_2\_plinth\_sculpture.png}):} Rear carved plinth reliefs and temple stonework ($180^\circ$).
+    \item \textbf{Face 3 (\texttt{face\_3\_colonnade\_arches.png}):} West colonnade pillars and archways ($-90^\circ$).
+\end{enumerate}
+
+Every face image was quantitatively graded by \texttt{cv-tools/analyze\_markers.py} on four metrics: ORB keypoint count (up to $1000$), $4\times 4$ spatial uniformity entropy (Eq.~\ref{eq:entropy}), RMS contrast, and Laplacian sharpness, combined into a $0\text{--}100$ Trackability Score. Crucially, an exhaustive $4\times 4$ pairwise BFMatcher + ratio-test cross-face confusion matrix was computed to guarantee that MindAR never misidentifies one temple face as another during fast $360^\circ$ rotation. Approved Grade-A markers were compiled into \texttt{backend/assets/targets/targets.mind} and laid out onto a 300-DPI A4 printable matte sheet (\texttt{printable\_4face\_markers\_A4.png}).
+
+\section{Multi-Face $SE(3)$ Pose Fusion and IMU Occlusion Bridging}
+Inside the browser WebAR controller (\texttt{frontend/src/ar/ar-controller.js}), MindAR tracks all four compiled faces concurrently (\texttt{maxTrack = 2}) and passes each visible face matrix to \texttt{PoseStitcher} (\texttt{pose-stitching.js}), \texttt{OneEuroPoseFilter}, and \texttt{IMUBridge} (\texttt{imu-bridge.js}). Algorithm~\ref{alg:pose_fusion} details the exact per-frame execution loop.
+
+\begin{algorithm}[H]
+\caption{Confidence-Weighted Multi-Face $SE(3)$ Pose Stitching with IMU Fallback}
+\label{alg:pose_fusion}
+\begin{algorithmic}[1]
+\Require Visible marker poses $\mathcal{V} = \{(i, \mathbf{T}_{C \leftarrow M_i}, A_i)\}$, rig offsets $\{\mathbf{T}_{O \leftarrow M_i}\}$, gyroscope delta $\Delta\mathbf{q}_{\text{gyro}}$, timestep $\Delta t$
+\Ensure Filtered monument pose $(\hat{\mathbf{t}}, \hat{\mathbf{q}})$ and hand-off telemetry
+\If{$\mathcal{V} \neq \emptyset$}
+    \ForAll{$(i, \mathbf{T}_{C \leftarrow M_i}, A_i) \in \mathcal{V}$}
+        \State $(\mathbf{R}_i, \mathbf{t}_i) \gets \text{Decompose}(\mathbf{T}_{C \leftarrow M_i}\,\mathbf{T}_{O \leftarrow M_i}^{-1})$
+        \State $\mathbf{q}_i \gets \text{MatToQuat}(\mathbf{R}_i)$
+        \State $w_i \gets \max(0, \mathbf{n}_i \cdot \mathbf{v}_i)^2 \cdot \sqrt{A_i}$
+    \EndFor
+    \State $i^* \gets \arg\max_i w_i$, \quad $W \gets \sum_{i \in \mathcal{V}} w_i$
+    \State $\mathbf{t}_{\text{raw}} \gets \frac{1}{W} \sum_{i \in \mathcal{V}} w_i\,\mathbf{t}_i$
+    \State $\mathbf{q}_{\text{sum}} \gets \sum_{i \in \mathcal{V}} w_i \cdot \text{sign}(\mathbf{q}_i \cdot \mathbf{q}_{i^*})\,\mathbf{q}_i$, \quad $\mathbf{q}_{\text{raw}} \gets \mathbf{q}_{\text{sum}} / \|\mathbf{q}_{\text{sum}}\|_2$
+    \State $(\hat{\mathbf{t}}, \hat{\mathbf{q}}) \gets \text{OneEuroFilter.update}(\mathbf{t}_{\text{raw}}, \mathbf{q}_{\text{raw}}, \Delta t)$
+    \State $\text{IMUBridge.anchor}(\hat{\mathbf{t}}, \hat{\mathbf{q}}, t_{\text{now}})$
+    \State Log hand-off delta $(\Delta p, \Delta \theta)$ if active dominant face $i^*$ changed
+\ElsIf{$t_{\text{now}} - t_{\text{lastVisual}} \le 2.4\,\text{s}$}
+    \State $(\hat{\mathbf{t}}, \hat{\mathbf{q}}) \gets \text{IMUBridge.predict}(\Delta\mathbf{q}_{\text{gyro}}, t_{\text{now}})$ \Comment{Gyroscope occlusion hold}
+\Else
+    \State Enter graceful tracking-lost prompt
+\EndIf
+\State \Return $(\hat{\mathbf{t}}, \hat{\mathbf{q}})$
+\end{algorithmic}
+\end{algorithm}
+
+\section{Real-Time Camera Illumination Estimation}
+To prevent the virtual 3D monument from looking artificially bright in a dim room or overly shadowed in daylight, \texttt{CameraLightEstimator} (\texttt{light-estimator.js}) downsamples the live video element onto a tiny $32\times 32$ offscreen canvas at $4\,\text{Hz}$ (negligible $<0.2\,\text{ms}$ CPU cost). It computes mean Rec.\,709 relative luminance, average RGB chromaticity tint, and estimated Correlated Color Temperature (CCT in Kelvin), smoothly modulating Three.js hemisphere and directional light intensities via exponential smoothing while blending cleanly with Patan's live weather atmosphere.
+
+\section{COLMAP SfM 3D Reconstruction and Compact Binary Export}
+Using our verified $181$-photo Patan manifest, a reproducible Google Colab notebook (\path{cv-tools/colmap_krishna_mandir_colab.ipynb}) executed COLMAP's full incremental Structure-from-Motion pipeline: exhaustive SIFT extraction, pairwise geometric verification, incremental triangulation, and global Bundle Adjustment. Of $179$ processed frames, COLMAP successfully registered \textbf{164 cameras} forming a closed $360^\circ$ capture ring around Krishna Mandir.
+
+The raw sparse \texttt{.ply} output was post-processed in Python:
+\begin{enumerate}[label=(\roman*)]
+    \item Statistical outlier pruning removed distant plaza background clutter while preserving the stone shikhara, tiered cornices, and plinth reliefs.
+    \item Cornice-sharpness maximization (Eq.~\ref{eq:cornice_leveling}) discovered exact gravity-leveling rotations ($\text{pitch} = -27.50^\circ$, $\text{roll} = -0.60^\circ$, $\text{yaw} = -4.5^\circ$), bringing the tilted spire completely plumb.
+    \item The resulting $30{,}541$ RGB 3D points were normalized to unit height and quantized into a compact interleaved binary file (\texttt{backend/assets/models/krishna-sfm.bin}, only \textbf{439\,KB}), eliminating multi-megabyte PLY text parsing in mobile browsers.
+\end{enumerate}
+
+\section{Virtual Tour Engine, GPU Optimization, and Atomic Morph}
+The interactive Virtual Tour (\texttt{frontend/src/tour/tour-controller.js}) renders Krishna Mandir inside a living reconstruction of Patan Durbar Square:
+\begin{itemize}
+    \item \textbf{Low-End Mobile GPU Budgeting:} Static temple meshes were merged by material (reducing temple draw calls from $95$ to $26$), surrounding Newari courtyard buildings were converted into \texttt{THREE.InstancedMesh} batches ($160 \to 20$ draw calls), and a custom seamless $512\times 512$ real Patan flagstone ground texture ($43\,\text{KB}$) renders the entire courtyard in a single draw call. On low-tier GPUs, the SfM point cloud automatically caps its vertex draw count at $15{,}000$ points in $1$ draw call.
+    \item \textbf{Buttery Clipping-Plane Mesh-to-SfM Atomic Morph:} Clicking the \textit{SfM} toggle drives a single WebGL hardware horizontal clipping plane across the temple height along the $C^2$ quintic smootherstep curve (Eq.~\ref{eq:smootherstep}), peeling the solid architectural mesh cleanly from ground to pinnacle while coalescing the $30{,}541$ real photogrammetric points with zero frame-1 transparency flicker.
+    \item \textbf{Astronomical Sky \& Live Weather:} \texttt{ephemeris.js} calculates true solar and lunar altitude/azimuth for Patan's coordinates, synchronized with Open-Meteo cloud cover, rain particles, and ambient color grading.
+\end{itemize}
+
+\section{Multimodal Companion (\textit{Pari}), Spatial Doppler Audio, and Deployment}
+\begin{itemize}
+    \item \textbf{Spatial Doppler Rock-Pigeon Acoustics:} Fifteen authentic rock-pigeon audio recordings (wing flaps, takeoffs, and soft coos) were trimmed, denoised, and loudness-normalized into $276\,\text{KB}$ total MP3 assets (\path{backend/assets/audio/pigeons/}). \path{pigeon-audio.js} binds each flying pigeon in the flock to a Web Audio \texttt{PannerNode} with continuous Doppler pitch shifting (Eq.~\ref{eq:doppler}).
+    \item \textbf{Bilingual RAG Guide (\textit{Pari}):} Users can tap any of five golden 3D monument hotspots (\textit{Garuda Pillar}, \textit{Main Shrine}, \textit{Mahabharata Frieze}, \textit{Ramayana Carvings}, \textit{21 Gilded Pinnacles}) to fly Pari to that feature, view real Patan fieldwork photography, and ask questions via text or Web Speech microphone in English or Nepali (\path{POST /api/guide/ask} with optional Gemini API synthesis and zero-latency offline fallback).
+    \item \textbf{Dual Deployment \& Telemetry:} A GitHub Actions workflow (\path{.github/workflows/deploy-pages.yml}) builds a zero-backend static bundle for GitHub Pages (directly querying Open-Meteo and using local grounded RAG), while appending \texttt{?eval=1} to either \path{/ar} or \path{/tour/krishna-mandir} activates a $10\,\text{Hz}$ CSV/JSON research telemetry logger (\path{eval-telemetry.js}).
+\end{itemize}
+
+\section{UML Use Case Diagram}
+Figure~\ref{fig:usecase} presents the primary actors and interactive use cases supported by HeritageLens across both the physical WebAR portal and Virtual Tour modes.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+    scale=0.84, transform shape,
+    >=Stealth,
+    uc/.style={draw=ioeBlue, fill=ioeLightBlue, ellipse, thick, align=center, minimum width=3.5cm, minimum height=0.78cm, font=\scriptsize},
+    actor/.style={align=center, font=\scriptsize\bfseries}
+]
+    % System boundary
+    \draw[thick, rounded corners=6pt, ioeGray, fill=ioeLightGray!35] (-3.7,-3.5) rectangle (4.0,3.55);
+    \node[font=\footnotesize\bfseries, text=ioeBlue] at (0.15, 3.18) {HeritageLens WebAR \& Digital Twin System};
+
+    % Use cases
+    \node[uc] (u1) at (0.15, 2.35) {Scan QR \& Launch WebAR};
+    \node[uc] (u2) at (0.15, 1.35) {Orbit 4-Face Rig ($360^\circ$ AR)};
+    \node[uc] (u3) at (0.15, 0.35) {Explore Virtual Tour \& Hotspots};
+    \node[uc] (u4) at (0.15, -0.65) {Toggle COLMAP SfM Morph};
+    \node[uc] (u5) at (0.15, -1.65) {Ask Pari (EN/Nepali Voice/Text)};
+    \node[uc] (u6) at (0.15, -2.65) {Record \texttt{?eval=1} Telemetry CSV};
+
+    % Left Actor: Visitor / Tourist
+    \begin{scope}[shift={(-5.3, 0.7)}]
+        \draw[thick] (0,0.45) circle (0.24);
+        \draw[thick] (0,0.21) -- (0,-0.45);
+        \draw[thick] (-0.32,0.0) -- (0.32,0.0);
+        \draw[thick] (0,-0.45) -- (-0.26,-0.92);
+        \draw[thick] (0,-0.45) -- (0.26,-0.92);
+        \node[actor] at (0,-1.25) {Visitor /\\Tourist};
+    \end{scope}
+    \coordinate (vis) at (-4.8, 0.6);
+
+    % Left Bottom Actor: Researcher / Evaluator
+    \begin{scope}[shift={(-5.3, -2.35)}]
+        \draw[thick] (0,0.45) circle (0.24);
+        \draw[thick] (0,0.21) -- (0,-0.45);
+        \draw[thick] (-0.32,0.0) -- (0.32,0.0);
+        \draw[thick] (0,-0.45) -- (-0.26,-0.92);
+        \draw[thick] (0,-0.45) -- (0.26,-0.92);
+        \node[actor] at (0,-1.25) {IPCV\\Researcher};
+    \end{scope}
+    \coordinate (res) at (-4.8, -2.45);
+
+    % Right Actor: External APIs
+    \node[draw=ioeGold, fill=ioeLightGold, rounded corners=3pt, thick, align=center, font=\scriptsize\bfseries, minimum width=2.2cm, minimum height=0.9cm] (meteo) at (5.4, 1.0) {Open-Meteo\\Weather API};
+    \node[draw=ioeGreen, fill=ioeLightGreen, rounded corners=3pt, thick, align=center, font=\scriptsize\bfseries, minimum width=2.2cm, minimum height=0.9cm] (rag) at (5.4, -1.5) {Grounded RAG\\/ Gemini API};
+
+    % Connections
+    \draw[thick, ioeGray] (vis) -- (u1.west);
+    \draw[thick, ioeGray] (vis) -- (u2.west);
+    \draw[thick, ioeGray] (vis) -- (u3.west);
+    \draw[thick, ioeGray] (vis) -- (u4.west);
+    \draw[thick, ioeGray] (vis) -- (u5.west);
+    \draw[thick, ioeGray] (res) -- (u6.west);
+    \draw[thick, ioeGray] (res) -- (u2.south west);
+
+    \draw[thick, dashed, ioeGold!90!black] (u2.east) -- (meteo.west);
+    \draw[thick, dashed, ioeGold!90!black] (u3.east) -- (meteo.west);
+    \draw[thick, dashed, ioeGreen!90!black] (u5.east) -- (rag.west);
+\end{tikzpicture}
+\caption{UML Use Case diagram of HeritageLens showing visitor, researcher, and external service interactions.}
+\label{fig:usecase}
+\end{figure}
+
+\section{System Activity Diagram}
+Figure~\ref{fig:activity} traces the real-time operational workflow from browser launch through live weather fetching, multi-face $SE(3)$ tracking with IMU occlusion recovery, and interactive Virtual Tour exploration.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+    scale=0.80, transform shape,
+    >=Stealth,
+    act/.style={draw=ioeBlue, fill=ioeLightBlue, rounded corners=5pt, thick, align=center, minimum width=3.2cm, minimum height=0.72cm, font=\scriptsize},
+    dec/.style={draw=ioeGold, fill=ioeLightGold, diamond, aspect=2.1, thick, align=center, inner sep=1.5pt, font=\scriptsize},
+    arr/.style={->, thick, ioeGray!90!black}
+]
+    \fill[black] (0, 5.4) circle (5pt);
+    \node[act] (a1) at (0, 4.4) {Open HTTPS URL / Scan QR Code};
+    \node[act] (a2) at (0, 3.25) {Fetch Patan Weather \& Compute Solar/Lunar Sky};
+    \node[dec] (d1) at (0, 1.85) {Selected Mode?};
+
+    % Left branch: WebAR
+    \node[act] (ar1) at (-4.0, 0.3) {Start Camera + MindAR\\(\texttt{targets.mind})};
+    \node[dec] (d2) at (-4.0, -1.2) {Face(s) Visible?};
+    \node[act] (ar2) at (-6.0, -2.8) {Fuse $SE(3)$ Poses\\+ One-Euro Filter};
+    \node[act] (ar3) at (-2.0, -2.8) {IMU Gyro Bridge\\($\le 2.4\,\text{s}$ hold)};
+    \node[act] (ar4) at (-4.0, -4.2) {Update 3D Camera, $4\,\text{Hz}$ Light \& Audio};
+
+    % Right branch: Virtual Tour
+    \node[act] (vt1) at (4.0, 0.3) {Load Batched Temple +\\Instanced Plaza + Pigeons};
+    \node[act] (vt2) at (4.0, -1.2) {Walk Plaza / Tap Hotspots\\or Toggle SfM Morph};
+    \node[act] (vt3) at (4.0, -2.8) {Update Doppler Audio \&\\Bilingual Pari RAG};
+    \node[act] (vt4) at (4.0, -4.2) {Render $60\,\text{FPS}$ WebGL Frame};
+
+    % End node
+    \node[act, fill=ioeLightGreen, draw=ioeGreen] (endn) at (0, -5.5) {Optional: Export \texttt{?eval=1} Telemetry CSV/JSON};
+
+    \draw[arr] (0, 5.25) -- (a1);
+    \draw[arr] (a1) -- (a2);
+    \draw[arr] (a2) -- (d1);
+    \draw[arr] (d1.west) -| node[above, pos=0.25, font=\scriptsize\bfseries] {WebAR} (ar1.north);
+    \draw[arr] (d1.east) -| node[above, pos=0.25, font=\scriptsize\bfseries] {Virtual Tour} (vt1.north);
+
+    \draw[arr] (ar1) -- (d2);
+    \draw[arr] (d2.west) -| node[above, pos=0.25, font=\scriptsize] {Yes} (ar2.north);
+    \draw[arr] (d2.east) -| node[above, pos=0.25, font=\scriptsize] {No} (ar3.north);
+    \draw[arr] (ar2.south) |- (ar4.west);
+    \draw[arr] (ar3.south) |- (ar4.east);
+    \draw[arr] (ar4.south) |- (endn.west);
+
+    \draw[arr] (vt1) -- (vt2);
+    \draw[arr] (vt2) -- (vt3);
+    \draw[arr] (vt3) -- (vt4);
+    \draw[arr] (vt4.south) |- (endn.east);
+\end{tikzpicture}
+\caption{Activity diagram illustrating dual WebAR and Virtual Tour real-time execution pipelines.}
+\label{fig:activity}
+\end{figure}

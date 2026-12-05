@@ -1,0 +1,179 @@
+\chapter{Results and Discussions}
+
+This chapter presents the empirical results obtained from the completed computer-vision, photogrammetric reconstruction, real-time tracking verification, and mobile GPU optimization phases, followed by an honest assessment of remaining physical fabrication and human-subject evaluation work.
+
+\section{Patan Fieldwork Dataset Audit and Visual Localization}
+Executing Algorithm~\ref{alg:audit} over the raw Krishna Mandir fieldwork capture scanned $184$ files, automatically quarantined $3$ corrupted JPEG transfers (\path{IMG20260729161415(1).jpg}, \path{IMG20260729161833.jpg}, and \path{IMG20260729162154.jpg}), and certified all \textbf{181 valid $4096 \times 3072$ photographs} as balanced-daylight, SfM-recommended inputs. Figure~\ref{fig:fieldwork_samples} shows representative curated views of Krishna Mandir's stone shikhara and carved \textit{Mahabharata} frieze beams integrated into both Pari's hotspot bubbles and the monument collection gallery.
+
+\begin{figure}[H]
+\centering
+\begin{subfigure}[b]{0.48\textwidth}
+    \centering
+    \includegraphics[width=\textwidth]{figures/krishna_fieldwork.jpg}
+    \caption{Front shikhara facade and stone plinth.}
+\end{subfigure}
+\hfill
+\begin{subfigure}[b]{0.48\textwidth}
+    \centering
+    \includegraphics[width=\textwidth]{figures/krishna_carvings.jpg}
+    \caption{Detail of carved \textit{Mahabharata} frieze beam.}
+\end{subfigure}
+\caption{Curated fieldwork photographs of Krishna Mandir at Patan Durbar Square captured on OnePlus 15R ($4096\times 3072$).}
+\label{fig:fieldwork_samples}
+\end{figure}
+
+Table~\ref{tab:dataset_vloc} summarizes the statistical audit and the 30-query leave-one-out ORB + RANSAC visual localization benchmark across all $181$ views, while Figure~\ref{fig:dataset_audit_vloc} visualizes the sharpness histogram, luminance spread, and per-query RANSAC inlier counts.
+
+\begin{table}[H]
+\centering
+\caption{Summary of Patan 181-Photo Dataset Audit and 30-Query Visual Localization Benchmark}
+\label{tab:dataset_vloc}
+\begin{tabularx}{\textwidth}{@{}p{6.5cm}p{3.2cm}X@{}}
+\toprule
+\textbf{Evaluation Metric} & \textbf{Measured Value} & \textbf{Engineering Interpretation} \\
+\midrule
+Total Raw Files Scanned / Valid Images & $184$ / $181$ & 3 corrupt files auto-rejected prior to SfM. \\
+SfM-Recommended Images & $181$ ($100.0\%$) & Uniform balanced daylight across entire loop. \\
+Median Laplacian Sharpness (Min--Max) & $2024.8$ ($708.3\text{--}4369.8$) & High micro-edge focus; zero motion-blurred frames. \\
+Mean 8-bit Luminance & $114.7$ & Well-exposed midtones avoiding specular clipping. \\
+Mean ORB Keypoints per Image & $1000 / 1000$ & Saturated feature budget on every fieldwork frame. \\
+\midrule
+Visual Localization Top-1 / Top-3 Accuracy & $100.0\%$ / $100.0\%$ & All 30 leave-one-out queries localized unambiguously. \\
+RANSAC Geometric Verification Rate & $100.0\%$ & Zero false-positive homography matches. \\
+Mean / Median RANSAC Inliers & $77.0$ / $67.5$ & Strong multi-view geometric overlap around temple. \\
+Mean CPU Query Latency & $71.0\,\text{ms}$ & Fast sub-100\,ms retrieval suitable for future markerless AR. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{figures/dataset_audit_vloc.png}
+\caption{Statistical audit of the 181-photograph Krishna Mandir fieldwork dataset and 30-query leave-one-out RANSAC visual localization performance.}
+\label{fig:dataset_audit_vloc}
+\end{figure}
+
+\section{OpenCV 4-Face Marker Quality and Confusion Analysis}
+All four architectural face markers derived from the Patan fieldwork photos were evaluated with \texttt{cv-tools/analyze\_markers.py}. As reported in Table~\ref{tab:markers} and plotted in Figure~\ref{fig:marker_eval}, every face attained \textbf{Grade A} with Trackability Scores between $93.2$ and $100.0/100$, saturated $1000$ ORB keypoints, high spatial uniformity entropy ($0.678\text{--}0.892$), and at most $6$ cross-face false matches---well below the safe discrimination ceiling of $15$ matches.
+
+\begin{table}[H]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\caption{Quantitative OpenCV Evaluation of the Four Custom Krishna Mandir MindAR Face Markers}
+\label{tab:markers}
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+\textbf{Marker Face} & \textbf{ORB} & \textbf{Entropy} & \textbf{Contrast} & \textbf{Sharpness} & \textbf{Max False} & \textbf{Score} \\
+\midrule
+Face 0: Front Spire & $1000$ & $0.843$ & $0.604$ & $5490.4$ & $6$ & $99.8$ (A) \\
+Face 1: Mahabharata Beam & $1000$ & $0.816$ & $0.557$ & $4147.4$ & $1$ & $98.8$ (A) \\
+Face 2: Plinth Sculpture & $1000$ & $0.892$ & $0.604$ & $9787.6$ & $4$ & $100.0$ (A) \\
+Face 3: Colonnade Arches & $1000$ & $0.678$ & $0.523$ & $4137.7$ & $3$ & $93.2$ (A) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{figures/marker_eval_charts.png}
+\caption{OpenCV marker evaluation: (a) Trackability Score and $4\times 4$ Spatial Entropy per face, and (b) pairwise BFMatcher cross-face false-match confusion matrix.}
+\label{fig:marker_eval}
+\end{figure}
+
+Figure~\ref{fig:marker_visuals} illustrates the uniform ORB keypoint distribution across Face~2 (Plinth Sculpture, $100.0/100$) alongside the compiled 300-DPI A4 matte sticker layout ready for mounting on the 3D-printed souvenir rig.
+
+\begin{figure}[H]
+\centering
+\begin{subfigure}[b]{0.46\textwidth}
+    \centering
+    \includegraphics[width=\textwidth]{figures/marker_keypoints.jpg}
+    \caption{ORB keypoint overlay on Face 2 ($100.0/100$).}
+\end{subfigure}
+\hfill
+\begin{subfigure}[b]{0.50\textwidth}
+    \centering
+    \includegraphics[width=\textwidth]{figures/marker_a4_sheet.jpg}
+    \caption{300-DPI A4 printable 4-face matte marker sheet.}
+\end{subfigure}
+\caption{Visual inspection of feature-dense marker textures and physical print sheet compiled into \texttt{targets.mind}.}
+\label{fig:marker_visuals}
+\end{figure}
+
+\section{Multi-Face $SE(3)$ Pose Fusion, Filtering, and Doppler Verification}
+Deterministic software unit verification was performed on the browser IPCV and acoustic modules prior to physical rig fabrication. Table~\ref{tab:ipcv_verify} documents the verified numerical outputs across pose stitching, temporal jitter filtering, occlusion recovery, light estimation, and acoustic Doppler pitch shifting.
+
+\begin{table}[H]
+\centering
+\caption{Verification Results for Multi-Face $SE(3)$ Pose Fusion, Filtering, and Doppler Audio Modules}
+\label{tab:ipcv_verify}
+\begin{tabularx}{\textwidth}{@{}p{4.6cm}p{3.0cm}X@{}}
+\toprule
+\textbf{Module / Verification Test} & \textbf{Measured Result} & \textbf{Significance} \\
+\midrule
+Corner Hand-Off Position Jump & $4.44 \times 10^{-16}\,\text{m}$ & Machine-precision continuity across dual-face $45^\circ$ transitions. \\
+Corner Hand-Off Angular Jump & $0.00^\circ$ & Antipodal-aligned $SO(3)$ quaternion averaging prevents $180^\circ$ flips. \\
+One-Euro Static Jitter Ratio & $10.9\%$ ($-89.1\%$) & Strongly damps handheld PnP micro-shake while keeping pans responsive. \\
+IMU Occlusion Hold Window & $2.4\,\text{s}$ & Preserves virtual camera continuity through brief hand occlusion. \\
+Camera Light Estimator Rate & $4\,\text{Hz}$ ($32\times 32$) & Real-time ambient luminance \& CCT matching at $<0.2\,\text{ms}$ overhead. \\
+Doppler Shift ($v_r = \pm 10\,\text{m/s}$) & $1.062\times$ / $0.945\times$ & Matches Eq.~\eqref{eq:doppler} exactly ($c=343\,\text{m/s}$, $\gamma=2.0$) for flying pigeons. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{COLMAP 164-Camera SfM Reconstruction and Live WebGL Morph}
+COLMAP successfully registered \textbf{164 of 179} submitted Patan photographs into a continuous closed $360^\circ$ camera trajectory encircling Krishna Mandir (Figure~\ref{fig:sfm_ring}). Applying cornice-sharpness gravity leveling ($\text{pitch} = -27.50^\circ$, $\text{roll} = -0.60^\circ$, $\text{yaw} = -4.5^\circ$) produced a plumb, dimensionally accurate $30{,}541$-point RGB reconstruction verified across front, side, and top orthographic projections (Figure~\ref{fig:sfm_3view}).
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.92\textwidth]{figures/sfm_camera_ring.jpg}
+\caption{COLMAP incremental SfM reconstruction showing 164 registered camera poses forming a closed $360^\circ$ capture orbit around Krishna Mandir.}
+\label{fig:sfm_ring}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.96\textwidth]{figures/sfm_leveled_3view.png}
+\caption{Three-view orthographic verification of the cornice-leveled $30{,}541$-point Krishna Mandir SfM point cloud prior to $439\,\text{KB}$ binary quantization.}
+\label{fig:sfm_3view}
+\end{figure}
+
+Figure~\ref{fig:tour_morph} captures the live WebGL Virtual Tour executing in Chrome, comparing the standard architectural 3D mesh under Patan's live lunar ephemeris against the real COLMAP SfM point-cloud overlay unlocked via the smooth hardware clipping-plane $C^2$ quintic atomic morph toggle.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{figures/tour_mesh_vs_sfm.jpg}
+\caption{Live WebGL Virtual Tour screenshots comparing (a) the batched 3D architectural mesh with astronomical lunar ephemeris and (b) the registered $30{,}541$-point COLMAP SfM reconstruction overlay.}
+\label{fig:tour_morph}
+\end{figure}
+
+\section{Low-End GPU and Mobile Payload Optimization}
+To ensure fluid rendering on budget Android handsets and fast mobile data loading over GitHub Pages, geometry draw calls and binary asset footprints were aggressively profiled and reduced (Table~\ref{tab:gpu_opt}).
+
+\begin{table}[H]
+\centering
+\caption{Rendering Draw-Call Reductions and Compact Web Asset Footprints}
+\label{tab:gpu_opt}
+\begin{tabularx}{\textwidth}{@{}p{4.8cm}p{2.3cm}p{2.3cm}X@{}}
+\toprule
+\textbf{Asset / Scene Subsystem} & \textbf{Before} & \textbf{After} & \textbf{Optimization Technique} \\
+\midrule
+Krishna Mandir Temple Mesh & $95$ calls & $26$ calls & Static geometry merging by shared material ($-72.6\%$). \\
+Surrounding Plaza Buildings & $160$ calls & $20$ calls & \texttt{THREE.InstancedMesh} hardware instancing ($-87.5\%$). \\
+COLMAP SfM Cloud (Low-Tier) & $30{,}541$ pts & $15{,}000$ pts & Interleaved $439\,\text{KB}$ \texttt{.bin} + 1 draw call GPU tier cap. \\
+Patan Flagstone Courtyard & Multi-tile & $1$ call ($43\,\text{KB}$) & Seamless $512\times 512$ real fieldwork texture tiling. \\
+Pigeon \& Ambient Audio & $8.2\,\text{MB}$ raw & $1.43\,\text{MB}$ total & 15 denoised pigeon clips ($276\,\text{KB}$) + seamless temple, night \& thunder MP3s ($1.15\,\text{MB}$). \\
+Static CI/CD Deployment & Node server & $36\,\text{MB}$ bundle & Automated GitHub Pages build ($27\,\text{s}$) with static fallback. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Discussion, Limitations, and Remaining Work}
+The results above confirm that every core algorithmic, photogrammetric, rendering, acoustic, and deployment milestone of HeritageLens is complete and quantitatively validated. The exceptionally high visual localization accuracy ($100.0\%$ Top-1 with $77.0$ mean RANSAC inliers) and Grade-A custom marker scores ($93.2\text{--}100.0/100$) demonstrate that Krishna Mandir's deeply carved sandstone geometry provides an ideal natural-feature substrate for computer-vision tracking. Likewise, replacing alpha transparency fades with a single hardware clipping plane completely eliminated depth-sorting flicker during the live mesh-to-SfM morph.
+
+In accordance with mid-term progress-report transparency, three physical and empirical validation tasks remain scheduled for the final phase before major project defense:
+\begin{enumerate}[label=(\roman*)]
+    \item \textbf{Physical 3D-Printed Rig Fabrication \& Caliper Calibration:} FDM-printing the miniature Krishna Mandir base, laminating the matte 4-face marker sheet (\texttt{printable\_4face\_markers\_A4.png}) to prevent specular glare, and entering vernier-caliper-measured face offsets into \texttt{appConfig.js}.
+    \item \textbf{Multi-Tier Smartphone Field Telemetry (\texttt{?eval=1}):} Recording $10\,\text{Hz}$ CSV/JSON field sessions across three smartphone tiers (budget, mid-range, flagship) on both Android Chrome and iOS Safari under daylight, indoor, and dusk lighting, then rendering thesis plots via \texttt{cv-tools/generate\_report\_charts.py}.
+    \item \textbf{Human-Subject Usability Study (SUS):} Conducting structured hands-on trials with $30$ participants and compiling aggregate System Usability Scale (SUS) scores~\cite{brooke1996} and qualitative heritage engagement feedback.
+\end{enumerate}

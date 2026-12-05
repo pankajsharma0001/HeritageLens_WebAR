@@ -1,0 +1,50 @@
+\chapter{Literature Review}
+
+\section{Related Research}
+\subsection{Browser-Based Augmented Reality and Web Graphics}
+Augmented Reality (AR) registers computer-generated virtual content seamlessly onto a live view of the physical world in real time~\cite{azuma1997}. In mobile browser environments, WebAR relies on three foundational web standards: camera video capture through the \texttt{MediaDevices.getUserMedia()} API (restricted to HTTPS secure origins)~\cite{mdn_getusermedia}, GPU-accelerated 3D rendering through WebGL~\cite{khronos_webgl}, and high-level scene-graph management via Three.js~\cite{threejs_docs}. While the W3C WebXR Device API standardizes native device tracking inside browsers~\cite{w3c_webxr}, practical cross-platform deployment across both Android Chrome and iOS Safari still relies heavily on JavaScript/WebAssembly computer-vision libraries operating directly on camera frames.
+
+\subsection{Marker-Based Tracking, Natural Features, and Multi-Face Pose Estimation}
+Early marker-based AR systems such as ARToolKit~\cite{kato1999}, CyberCode~\cite{rekimoto2000}, and ARTag~\cite{fiala2005, fiala2010} demonstrated that known planar targets enable rapid camera pose recovery through homography estimation and Perspective-n-Point (PnP) solvers such as EPnP~\cite{lepetit2009}. To replace artificial black-and-white fiducials with visually rich cultural imagery, natural-feature descriptors---including SIFT~\cite{lowe2004} and the computationally lightweight binary descriptor ORB~\cite{rublee2011}---became standard, paired with RANSAC geometric verification~\cite{fischler1981} to reject false correspondences.
+
+However, planar tracking deteriorates rapidly when the camera views a single marker from oblique grazing angles, causing projected marker area to collapse. When tracking a physical 3D object from $360^\circ$, multiple distinct markers attached at known rigid offsets must be fused into one unified object-centered $SE(3)$ coordinate frame. Naive switching between markers produces abrupt rotational jumps at corners; statistically optimal rotation averaging on $SO(3)$, formalized by Markley et al.~\cite{markley2007}, resolves this by computing weighted averages of unit quaternions after antipodal sign alignment.
+
+\subsection{Temporal Jitter Filtering and Visual-Inertial Recovery}
+Even with accurate per-frame pose estimation, monocular PnP suffers from high-frequency translation and rotation jitter due to pixel quantization noise. Fixed low-pass filters suppress jitter at the expense of noticeable lag during fast hand motion. Casiez et al.~\cite{casiez2012} introduced the adaptive \textit{One-Euro Filter}, which dynamically scales its low-pass cutoff frequency according to estimated signal velocity, simultaneously achieving low jitter when stationary and minimal lag during rapid movement. Complementary gyroscope integration further stabilizes tracking during brief visual occlusions or severe motion blur when optical keypoint tracking temporarily drops.
+
+\subsection{Structure-from-Motion (SfM) for Cultural Heritage}
+Photogrammetric Structure-from-Motion (SfM) reconstructs metric-consistent 3D scene geometry and camera poses directly from unordered multi-view photographs~\cite{schonberger2016}. Incremental SfM pipelines such as COLMAP extract SIFT features, verify pairwise epipolar geometry, triangulate sparse 3D points, and jointly refine camera extrinsics, intrinsics, and 3D coordinates via non-linear Bundle Adjustment. In cultural heritage conservation, SfM enables low-cost, non-invasive geometric documentation of vulnerable stone and timber monuments using consumer cameras.
+
+\subsection{Spatial Audio and Grounded Heritage Storytelling}
+Auditory immersion substantially elevates perceived spatial presence in virtual heritage environments. The W3C Web Audio API provides \texttt{PannerNode} for 3D distance attenuation and head-related panning~\cite{w3c_webaudio, mdn_pannernode}, which can be augmented with physical acoustic Doppler pitch modulation for moving sound sources such as birds in flight. Meanwhile, Retrieval-Augmented Generation (RAG)~\cite{lewis2020} mitigates hallucination in conversational museum guides by grounding Large Language Model (LLM) responses strictly in curated historical knowledge bases.
+
+\section{Related Works}
+Several open-source WebAR frameworks and cultural heritage research initiatives inform the architecture of HeritageLens:
+\begin{itemize}
+    \item \textbf{AR.js and MindAR:} AR.js~\cite{arjs_repo} provides lightweight browser tracking for fiducial and natural image targets. MindAR~\cite{mindar_repo, mindar_multitarget} advances browser-based natural image tracking using WebGL/WebWorker acceleration and supports compiling multiple target images into a single \texttt{.mind} descriptor bundle. However, MindAR's built-in multi-target examples render independent anchors per target rather than fusing multiple faces into a unified rigid $SE(3)$ object frame.
+    \item \textbf{WebAR.rocks.object:} Demonstrates browser-based 6DoF 3D object tracking using custom-trained neural models~\cite{webarrocks_object}. While markerless, it requires complex object-specific neural training and degrades on dark or symmetric stone geometries, making a calibrated multi-face image rig far more controllable and verifiable for an engineering capstone.
+    \item \textbf{AR/VR Cultural Heritage Surveys:} Bekele et al.~\cite{bekele2018} systematically categorize immersive heritage applications across education, exhibition enhancement, exploration, reconstruction, and virtual museums. More recently, Chatsiopoulou and Michailidis~\cite{chatsiopoulou2025} reviewed 45 cultural-heritage AR papers (2008--2024), highlighting that tangible architectural monuments remain the primary focus, while browser accessibility and sustained post-visit engagement remain underexplored.
+    \item \textbf{Empirical Heritage Tourism Studies:} Jiang et al.~\cite{jiang2023} evaluated smartphone AR at the Great Wall of China ($n=275$) and demonstrated significant gains in memorable tourism experiences and visitor attitudes. Similarly, Li and Jiang~\cite{li2023} linked perceived ease of use and usefulness directly to memorable AR heritage engagement. Yet both studies rely on on-site native apps rather than take-home WebAR souvenirs linked to live site conditions.
+\end{itemize}
+
+\section{Gap Analysis}
+Table~\ref{tab:gap_analysis} contrasts existing systems against the technical capabilities integrated in HeritageLens.
+
+\begin{table}[H]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\caption{Comparison of Existing WebAR / Heritage Approaches and HeritageLens}
+\label{tab:gap_analysis}
+\begin{tabularx}{\textwidth}{@{}p{3.2cm}ccccX@{}}
+\toprule
+\textbf{System / Study} & \textbf{WebAR} & \textbf{\shortstack{Multi-Face\\$SE(3)$}} & \textbf{\shortstack{Real\\SfM}} & \textbf{\shortstack{Live\\Env.}} & \textbf{Key Limitation Addressed} \\
+\midrule
+MindAR Demos~\cite{mindar_multitarget} & Yes & No & No & No & Independent anchors; corner jumps, no IMU fallback. \\
+AR.js Tracking~\cite{arjs_repo} & Yes & No & No & No & Single-plane tracking; higher pose jitter without One-Euro. \\
+Great Wall AR~\cite{jiang2023} & No & No & No & No & Native app required; limited to on-site usage only. \\
+Heritage Viewers~\cite{bekele2018} & Partial & No & Yes & No & Passive inspection without live weather, audio, or physical rig. \\
+\textbf{HeritageLens} & \textbf{Yes} & \textbf{Yes} & \textbf{Yes} & \textbf{Yes} & \textbf{Unified multi-face $SE(3)$ + IMU + COLMAP SfM + live Patan weather/sky + Doppler audio + bilingual RAG.} \\
+\bottomrule
+\end{tabularx}
+\end{table}

@@ -1,0 +1,138 @@
+\chapter{Introduction}
+
+\section{Background}
+The Kathmandu Valley encompasses seven UNESCO World Heritage monument zones, among which Patan Durbar Square in Lalitpur is renowned for its dense concentration of Malla-era Newari wood-carved palaces, pagoda shrines, and stone architecture. At the visual and cultural center of the square stands \textit{Krishna Mandir}, a seventeenth-century shikhara-style carved stone temple commissioned by King Siddhi Narsingh Malla in 1637\,AD. Featuring twenty-one gilded pinnacles (\textit{gajurs}) and continuous sandstone beam friezes narrating the \textit{Mahabharata} and \textit{Ramayana}, Krishna Mandir is among the most frequently photographed landmarks in Nepal.
+
+Every year, domestic and international visitors purchase small handcrafted replicas of Patan's architectural motifs as physical souvenirs. Once carried home, however, a traditional replica remains completely static: it neither conveys the living atmosphere of the square nor preserves the intricate relief carvings, acoustic ambience, or shifting daylight of Patan. Concurrently, browser-based Augmented Reality (\textit{WebAR}) has matured to the point where standard mobile web browsers can capture live camera video via \texttt{getUserMedia()}, execute real-time visual feature tracking in JavaScript/WebAssembly, render hardware-accelerated 3D graphics over WebGL, and synthesize positional 3D sound through the Web Audio API---all without forcing the user to install a native mobile application~\cite{mdn_getusermedia, khronos_webgl, threejs_docs}.
+
+\textit{HeritageLens} bridges physical heritage craftsmanship with modern computer vision and WebGL graphics. The project transforms a compact, multi-faced 3D-printed replica of Krishna Mandir into an interactive WebAR portal linked to live Patan weather and astronomical time, while simultaneously providing a photorealistic Virtual Tour enriched with real Structure-from-Motion (SfM) photogrammetry from Patan Durbar Square, spatial Doppler acoustics, and an interactive bilingual heritage guide.
+
+\section{Motivation}
+Three practical and technical motivations drive this work:
+\begin{enumerate}[label=(\roman*)]
+    \item \textbf{Zero-Install Accessibility:} Native AR apps suffer from severe installation friction; travelers rarely download a dedicated 150\,MB app to view a single souvenir. Delivering the full tracking and 3D rendering stack inside an HTTPS browser URL launched by a QR code removes that barrier.
+    \item \textbf{True $360^\circ$ Computer-Vision Rigor:} Standard WebAR demos rely on a single flat image marker that fails as soon as the user orbits past $\pm 55^\circ$. Designing a calibrated multi-face $SE(3)$ pose-stitching engine with adaptive One-Euro filtering and gyroscope IMU occlusion bridging directly addresses a core Image Processing and Computer Vision (IPCV) challenge.
+    \item \textbf{Authentic Digital Preservation of Nepali Heritage:} Nepal's seismic vulnerability---starkly illustrated by the 2015 Gorkha earthquake---underscores the urgency of preserving monuments using real multi-view photogrammetry (SfM) alongside accessible interactive storytelling in both English and Nepali.
+\end{enumerate}
+
+\section{Objectives}
+\subsection{Main Objective}
+The primary objective of this project is to design, implement, and validate a browser-based Augmented Reality (WebAR) and Digital Twin platform that transforms a multi-faced physical replica of Krishna Mandir into a continuous, live-environment-linked digital window to Patan Durbar Square without requiring native application installation.
+
+\subsection{Specific Objectives}
+\begin{enumerate}[label=(\roman*)]
+    \item To acquire and audit an authentic multi-view fieldwork image dataset of Krishna Mandir, and derive four quantitatively graded, low-confusion image tracking markers suitable for a multi-face physical rig.
+    \item To develop a browser-based multi-face $SE(3)$ pose-stitching engine with confidence-weighted quaternion averaging on $SO(3)$, adaptive One-Euro jitter suppression, $2.4\,\text{s}$ gyroscope IMU occlusion recovery, and $4\,\text{Hz}$ live camera illumination estimation.
+    \item To reconstruct a real $360^\circ$ Structure-from-Motion (SfM) 3D point cloud of Krishna Mandir using COLMAP, gravity-level it accurately, and integrate it into a mobile-optimized WebGL Virtual Tour alongside live Patan weather, astronomical solar/lunar ephemeris, spatial Doppler acoustics, and a grounded bilingual English/Nepali RAG guide.
+    \item To fabricate the 3D-printed multi-face souvenir rig, calibrate exact face offsets, and empirically evaluate tracking continuity, rendering FPS across smartphone tiers, and System Usability Scale (SUS) scores.
+\end{enumerate}
+
+\section{Problem Statement}
+Existing digital heritage and WebAR systems exhibit five critical shortcomings addressed by this project:
+\begin{enumerate}[label=(\roman*)]
+    \item Cultural promotion relies predominantly on passive photographs and videos that offer neither spatial embodiment nor an enduring link to the physical monument after a visitor departs.
+    \item Commercial cultural AR platforms rely on platform-locked native apps, creating download friction and excluding cross-device browser users.
+    \item Planar single-marker WebAR pipelines experience abrupt tracking collapse at oblique viewing angles and sharp viewpoint discontinuities during corner transitions between adjacent markers.
+    \item Hand-held smartphone AR tracking suffers from high-frequency pose jitter during stationary inspection and instantaneous scene disappearance during brief camera occlusion or motion blur.
+    \item No existing WebAR system specifically targets a Nepali UNESCO heritage landmark by fusing calibrated multi-face physical tracking, real COLMAP photogrammetric SfM reconstruction, live site meteorology, and bilingual conversational interpretation.
+\end{enumerate}
+
+\section{Scope of Project}
+The project focuses intentionally on \textbf{Krishna Mandir and its immediate Patan Durbar Square plaza} so that end-to-end computer-vision precision, photogrammetric authenticity, and low-end mobile performance can be engineered thoroughly rather than spread thinly across shallow prototypes. The scope encompasses:
+\begin{itemize}
+    \item \textbf{Offline Computer Vision \& Photogrammetry Lab (\texttt{cv-tools/}):} Python/OpenCV scripts for multi-view dataset quality auditing, ORB+RANSAC visual localization benchmarking, 4-face marker quality scoring and cross-face confusion analysis, COLMAP 3D SfM reconstruction, and 300-DPI evaluation plotting.
+    \item \textbf{WebAR Multi-Face Tracking Portal (\texttt{/ar}):} Browser-native MindAR tracking coupled with custom $SE(3)$ pose fusion, One-Euro filtering, IMU bridging, live camera light matching, and distance-attenuated ambient audio.
+    \item \textbf{Interactive Digital Twin Virtual Tour (\path{/tour/krishna-mandir}):} Real-time WebGL exploration featuring live Patan weather (Open-Meteo), accurate solar/lunar sky ephemeris, five clickable heritage hotspots with real Patan fieldwork photography, a smooth clipping-plane mesh-to-SfM atomic morph toggle, real-sample spatial Doppler rock-pigeon audio, and a voice-enabled bilingual guide (\textit{Pari}).
+    \item \textbf{Dual Deployment Architecture:} Both a local HTTPS Express + React/Vite server (for LAN phone testing and optional Gemini RAG synthesis) and an automated static build deployed via GitHub Pages.
+\end{itemize}
+
+\section{Key Features}
+Table~\ref{tab:features} summarizes the major functional modules implemented to date and those scheduled for the final phase.
+
+\begin{table}[H]
+\centering
+\caption{Implementation Status of Core HeritageLens System Features}
+\label{tab:features}
+\begin{tabularx}{\textwidth}{@{}p{3.8cm}p{2.3cm}X@{}}
+\toprule
+\textbf{Feature Module} & \textbf{Status} & \textbf{Technical Implementation Summary} \\
+\midrule
+Multi-Face $SE(3)$ Pose Stitching & Completed & Confidence-weighted $SO(3)$ quaternion averaging across 4 calibrated faces with corner hand-off telemetry. \\
+One-Euro Filter \& IMU Bridge & Completed & Adaptive speed-aware jitter suppression ($10.9\%$ static ratio) and $2.4\,\text{s}$ gyroscope occlusion recovery. \\
+Real-Time Light Estimator & Completed & $4\,\text{Hz}$ $32\times 32$ camera frame luminance, RGB tint, and Correlated Color Temperature (Kelvin) matching. \\
+OpenCV Marker Lab \& Dataset Audit & Completed & 181-photo Patan audit, 4 Grade-A MindAR markers ($93.2\text{--}100.0/100$), and $100\%$ Top-1 visual localization eval. \\
+COLMAP $360^\circ$ SfM Reconstruction & Completed & 164-camera closed ring, cornice-leveled $30{,}541$-point binary cloud ($439\,\text{KB}$) with $C^2$ quintic clipping-plane morph. \\
+Live Weather \& Astronomical Sky & Completed & Open-Meteo Patan feed + true solar/lunar ephemeris at $27.6727^\circ\,\text{N},\; 85.3253^\circ\,\text{E}$. \\
+Spatial Doppler Pigeon Audio & Completed & 15 real denoised rock-pigeon clips ($276\,\text{KB}$) with live acoustic Doppler frequency shifting ($c=343\,\text{m/s}$). \\
+Multimodal Bilingual Guide (\textit{Pari}) & Completed & Grounded EN/Nepali RAG endpoint, Web Speech mic input, TTS narration, and 5 clickable 3D temple hotspots. \\
+Static Hosting \& Evaluation Logger & Completed & GitHub Pages CI/CD pipeline + \texttt{?eval=1} $10\,\text{Hz}$ CSV/JSON telemetry exporter. \\
+Physical 3D Rig \& User Study & Upcoming & FDM 3D-printed replica, caliper offset calibration, 3-phone field benchmark, and 30-user SUS evaluation. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Feasibility Study}
+\subsection{Economic Feasibility}
+HeritageLens relies entirely on open-source software ecosystems---React, Vite, Three.js, MindAR, OpenCV, COLMAP, and Express---paired with zero-cost public meteorological data (Open-Meteo) and free HTTPS static hosting via GitHub Pages. Photogrammetric reconstruction was executed on Google Colab without dedicated commercial workstation hardware. Physical fabrication of the compact 3D-printed Krishna Mandir marker rig and matte sticker sheet requires minimal consumable filament and printing cost, making the platform highly economical for both academic research and tourism deployment.
+
+\subsection{Technical Feasibility}
+All high-risk technical components identified in the initial proposal have already been validated experimentally. OpenCV marker analysis confirmed that real Krishna Mandir textures achieve Grade-A trackability scores ($93.2\text{--}100.0/100$) with negligible inter-face confusion ($\le 6$ false matches). Unit verification confirmed numerically seamless $SE(3)$ corner hand-offs ($4.44\times 10^{-16}$ position error) and $89.1\%$ static jitter attenuation. Furthermore, GPU geometry batching reduced temple draw calls from $95$ to $26$, confirming smooth WebGL execution on mid-range smartphones.
+
+\subsection{Operational Feasibility}
+Because the system runs inside standard Android Chrome and iOS Safari browsers via a single QR code scan, end users require zero technical training or app-store downloads. The Virtual Tour additionally provides an intuitive fallback mode for desktop and remote users who do not possess the physical replica, broadening operational reach to classrooms, diaspora communities, and international tourists.
+
+\subsection{Schedule Feasibility}
+Figure~\ref{fig:gantt} illustrates the twelve-month project schedule and current mid-term completion progress. Core software architecture, multi-face $SE(3)$ tracking algorithms, 181-photo Patan fieldwork acquisition, COLMAP SfM 3D reconstruction, and low-end WebGL optimization are complete ahead of schedule, leaving ample time in the remaining months for physical 3D-print calibration, cross-device telemetry benchmarking, and human-subject usability evaluation.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[scale=0.72, every node/.style={font=\scriptsize}]
+    % Grid header
+    \draw[thick] (0,0) rectangle (16.5, 6.2);
+    \draw[thick] (5.7,0) -- (5.7,6.2);
+    \draw[thick] (0,5.4) -- (16.5,5.4);
+    \node[font=\scriptsize\bfseries] at (2.85, 5.8) {Work Package};
+    \node[font=\scriptsize\bfseries] at (11.1, 5.8) {Project Months (M1--M12)};
+
+    % Month columns
+    \foreach \m in {1,...,12} {
+        \pgfmathsetmacro{\x}{5.7 + (\m-1)*0.9}
+        \draw[gray!40, dashed] (\x, 0) -- (\x, 5.4);
+        \node at (\x+0.45, 5.1) {M\m};
+    }
+    \draw[thin] (5.7, 4.8) -- (16.5, 4.8);
+
+    % Current progress marker line (end of Month 7)
+    \draw[red!75!black, thick, dashed] (5.7 + 7*0.9, 0) -- (5.7 + 7*0.9, 5.4);
+
+    % Helper rows: {y}{label}{start}{end}{color}
+    \foreach \y/\lbl/\s/\e/\col in {
+        4.35/{Literature Review \& Design}/0/2/ioeGreen!70,
+        3.90/{Patan Fieldwork \& 181-Photo Audit}/1/3.5/ioeGreen!70,
+        3.45/{OpenCV 4-Face Markers \& MindAR}/2/4.5/ioeGreen!70,
+        3.00/{Multi-Face SE(3), One-Euro \& IMU}/3/6.5/ioeGreen!70,
+        2.55/{COLMAP SfM 3D Reconstruction}/4.5/6.8/ioeGreen!70,
+        2.10/{WebGL Tour, Sky, Doppler \& Pari}/4/7/ioeGreen!70,
+        1.65/{3D-Print Rig \& Caliper Calibration}/6.5/8.5/ioeGold!70,
+        1.20/{3-Phone Telemetry \& SUS Study}/8/10.5/ioeBlue!45,
+        0.75/{Final Thesis Report \& Polish}/9.5/11.5/ioeBlue!45,
+        0.30/{Final Major Project Defense}/11/12/ioeBlue!45
+    } {
+        \node[anchor=east] at (5.55, \y) {\lbl};
+        \fill[\col, rounded corners=1.5pt] (5.7 + \s*0.9, \y-0.14) rectangle (5.7 + \e*0.9, \y+0.14);
+        \draw[black!60, rounded corners=1.5pt] (5.7 + \s*0.9, \y-0.14) rectangle (5.7 + \e*0.9, \y+0.14);
+    }
+
+    % Legend
+    \fill[ioeGreen!70] (0.3, -0.55) rectangle (0.8, -0.30);
+    \node[anchor=west] at (0.9, -0.42) {Completed};
+    \fill[ioeGold!70] (3.4, -0.55) rectangle (3.9, -0.30);
+    \node[anchor=west] at (4.0, -0.42) {In Progress};
+    \fill[ioeBlue!45] (6.8, -0.55) rectangle (7.3, -0.30);
+    \node[anchor=west] at (7.4, -0.42) {Scheduled};
+    \draw[red!75!black, thick, dashed] (10.5, -0.42) -- (11.2, -0.42);
+    \node[anchor=west] at (11.3, -0.42) {Current Progress Review};
+\end{tikzpicture}
+\caption{Project schedule and mid-term progress status across work packages.}
+\label{fig:gantt}
+\end{figure}
