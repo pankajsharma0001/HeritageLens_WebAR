@@ -353,7 +353,23 @@ export class GuideBrain {
     if (/\b(feed|grain|grains|seed|seeds|snack|food|eat|hungry|crumb)\b/.test(q)) {
       return this.getFeedResponse();
     }
-    if (/\b(come here|come to me|follow me|fly here|over here|stay close)\b/.test(q)) {
+    if (/\b(stay here|stay put|stop following|don'?t follow|do not follow|wait here|leave me alone)\b/.test(q)) {
+      return {
+        text: 'Okay, I will stay right here while you explore freely. Tap "Call" or "Follow" anytime!',
+        mood: 'happy',
+        action: { type: 'follow', enabled: false },
+        followUps: ['Come to me', 'Tell me about this spot'],
+      };
+    }
+    if (/\b(follow me|stay close)\b/.test(q)) {
+      return {
+        text: 'On my wings! *swoosh* I will fly alongside you as you explore Patan!',
+        mood: 'happy',
+        action: { type: 'follow', enabled: true },
+        followUps: ['Stay here', 'Tell me about this spot'],
+      };
+    }
+    if (/\b(come here|come to me|fly here|over here)\b/.test(q)) {
       return {
         text: 'On my wings! *swoosh* Swooping right over to perch beside you!',
         mood: 'happy',

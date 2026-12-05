@@ -425,8 +425,21 @@ export class PigeonGuide {
 
   setFollow(enabled) {
     this.followEnabled = !!enabled;
-    if (this.followEnabled) this.comeToViewer();
-    else this._reportStatus('Staying put here');
+    if (this.followEnabled) {
+      if (this.ready && this.group) this.comeToViewer();
+    } else {
+      if (this.ready && this.group) {
+        if (this.state === 'escort' || this.state === 'fly' || this.state === 'inspect') {
+          this.flightTarget.set(this.group.position.x, this.baseY, this.group.position.z);
+          this._avoid(this.flightTarget);
+          this.state = 'land';
+        } else if (this.state === 'walk' && this.grains.length === 0) {
+          this.currentSpeed = 0;
+          this.state = 'perch';
+        }
+      }
+      this._reportStatus('Staying put here');
+    }
   }
 
   setSound(enabled) {
@@ -748,9 +761,16 @@ export class PigeonGuide {
         flapBoost = 0.96;
       }
 
-      if (this._inspectTimer <= 0 || viewerMoving) {
+      if (this._inspectTimer <= 0 || (this.followEnabled && viewerMoving)) {
         this._stillTimer = 0;
-        this.state = 'escort';
+        if (this.followEnabled) {
+          this.state = 'escort';
+        } else {
+          this.flightTarget.set(this.group.position.x, this.baseY, this.group.position.z);
+          this._avoid(this.flightTarget);
+          this.state = 'land';
+          this._reportStatus('Staying put here');
+        }
       }
     } else if (this.state === 'walk') {
       this.stateTimer -= dt;

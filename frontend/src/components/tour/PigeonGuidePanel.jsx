@@ -19,6 +19,8 @@ import {
   Mic,
   MicOff,
   Navigation,
+  Pin,
+  PinOff,
   Send,
   Sparkles,
   Volume2,
@@ -78,6 +80,8 @@ export default function PigeonGuidePanel({
   waypointIndex,
   tapSignal,
   hotspotSignal,
+  guideFollow = true,
+  onGuideFollowChange,
   onWeatherChange,
   onMoveModeChange,
 }) {
@@ -322,6 +326,10 @@ export default function PigeonGuidePanel({
     if (!act) return
     if (act.type === 'feed') ctrl?.guideFeed()
     else if (act.type === 'come') ctrl?.guideCome()
+    else if (act.type === 'follow') {
+      if (onGuideFollowChange) onGuideFollowChange(Boolean(act.enabled))
+      else ctrl?.guideSetFollow(Boolean(act.enabled))
+    }
     else if (act.type === 'goto') ctrl?.goToWaypoint(act.index)
     else if (act.type === 'hotspot' && act.id) ctrl?.focusHotspot(act.id)
     else if (act.type === 'weather' && act.mode) onWeatherChange?.(act.mode)
@@ -425,6 +433,27 @@ export default function PigeonGuidePanel({
     setThought((prev) => ({ ...prev, quizAnswered: true }))
     const reply = brain.answerQuiz(optionIdx)
     showPariReply(reply)
+  }
+
+  function handleToggleFollow() {
+    const next = !guideFollow
+    onGuideFollowChange?.(next)
+    if (!onGuideFollowChange) {
+      controllerRef.current?.guideSetFollow(next)
+    }
+    showPariReply({
+      text: next
+        ? (lang === 'ne'
+            ? 'म अब तपाईंको साथ-साथै उडेर हिँड्नेछु!'
+            : 'I will follow alongside you as you explore Patan!')
+        : (lang === 'ne'
+            ? 'ठीक छ, म यहीँ बसेर पर्खनेछु। चाहिएमा "Call" थिच्नुहोस्!'
+            : 'Okay, I will stay put here while you explore freely. Tap "Call" anytime to summon me!'),
+      mood: 'happy',
+      followUps: next
+        ? ['Tell me about this spot', 'Guide me to next stop →']
+        : ['Come to me', 'Tell me about this spot'],
+    })
   }
 
   function handleToggleVoice() {
@@ -700,6 +729,23 @@ export default function PigeonGuidePanel({
               >
                 <Sparkles size={12} className="text-[#ffd9a8]" />
                 <span>Quiz</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleToggleFollow}
+                aria-pressed={guideFollow}
+                title={guideFollow ? 'Pari follows you in real time (click to stay put)' : 'Pari is staying put (click to follow you)'}
+                className={`
+                  inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium
+                  backdrop-blur-xl shadow-lg transition-all active:scale-95 cursor-pointer border
+                  ${guideFollow
+                    ? 'bg-[#120e0b]/75 hover:bg-[#1f1710]/90 text-[#ffd9a8] border-[#ffd9a8]/40'
+                    : 'bg-[#120e0b]/75 hover:bg-[#1f1710]/90 text-[#f5efe6]/70 border-white/15'
+                  }
+                `}
+              >
+                {guideFollow ? <PinOff size={12} /> : <Pin size={12} />}
+                <span>{guideFollow ? 'Follow' : 'Stay'}</span>
               </button>
               <button
                 type="button"

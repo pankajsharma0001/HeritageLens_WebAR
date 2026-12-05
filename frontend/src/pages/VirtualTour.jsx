@@ -8,7 +8,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { AlertTriangle, ArrowLeft, CloudSun, Compass, Footprints, Loader2, Scan } from 'lucide-react'
+import { AlertTriangle, ArrowLeft, Bird, CloudSun, Compass, Footprints, Loader2, Scan } from 'lucide-react'
 
 import ModeSelect from '@/components/ui/ModeSelect'
 import PigeonGuidePanel from '@/components/tour/PigeonGuidePanel'
@@ -32,6 +32,9 @@ export default function VirtualTour() {
   )
   const [moveMode, setMoveMode] = useState(() =>
     getPreference('tour.moveMode', 'waypoint', VALID_MOVE_MODES),
+  )
+  const [guideFollow, setGuideFollow] = useState(() =>
+    Boolean(getPreference('guide.follow', true)),
   )
   const [waypointIndex, setWaypointIndex] = useState(0)
   const [guideTapSignal, setGuideTapSignal] = useState(0)
@@ -106,6 +109,13 @@ export default function VirtualTour() {
     controllerRef.current?.setMoveMode(nextMode)
   }
 
+  function handleGuideFollowChange(nextFollow) {
+    const enabled = Boolean(nextFollow)
+    setGuideFollow(enabled)
+    setPreference('guide.follow', enabled)
+    controllerRef.current?.guideSetFollow(enabled)
+  }
+
   async function handleToggleSfm() {
     if (!controllerRef.current || sfmLoading) return
     const next = !sfmOn
@@ -157,6 +167,7 @@ export default function VirtualTour() {
       controllerRef.current = ctrl
 
       await ctrl.init()
+      ctrl.guideSetFollow(guideFollow)
       if (session.weather && ctrl.env) {
         ctrl.env.setWeather(session.weather)
       }
@@ -232,6 +243,8 @@ export default function VirtualTour() {
             waypointIndex={waypointIndex}
             tapSignal={guideTapSignal}
             hotspotSignal={hotspotSignal}
+            guideFollow={guideFollow}
+            onGuideFollowChange={handleGuideFollowChange}
             onWeatherChange={handleWeatherChange}
             onMoveModeChange={handleMoveModeChange}
           />
@@ -283,6 +296,35 @@ export default function VirtualTour() {
                     icon={Footprints}
                     disabled={phase === 'starting'}
                   />
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={guideFollow}
+                    disabled={phase === 'starting'}
+                    onClick={() => handleGuideFollowChange(!guideFollow)}
+                    className="
+                      w-full flex items-center justify-between gap-3 px-3.5 py-2.5
+                      rounded-xl bg-white/[0.04] hover:bg-white/[0.07]
+                      border border-brand/25 transition-colors cursor-pointer
+                      disabled:opacity-50
+                    "
+                  >
+                    <span className="inline-flex items-center gap-2 text-xs font-medium text-[#f5efe6]/90">
+                      <Bird size={14} className="text-[#ffd9a8]" aria-hidden="true" />
+                      <span>Pari Follows You</span>
+                    </span>
+                    <span
+                      className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+                        guideFollow ? 'bg-brand' : 'bg-white/20'
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow transition-transform ${
+                          guideFollow ? 'translate-x-[18px]' : 'translate-x-[3px]'
+                        }`}
+                      />
+                    </span>
+                  </button>
                 </div>
 
                 <button

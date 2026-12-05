@@ -160,6 +160,9 @@ export class TourController {
       if (this._pendingAnchorListener) {
         this.guide.setAnchorListener(this._pendingAnchorListener);
       }
+      if (typeof this._pendingGuideFollow === 'boolean') {
+        this.guide.setFollow(this._pendingGuideFollow);
+      }
       this.guide.spawn();
     }
 
@@ -734,7 +737,7 @@ export class TourController {
     this.nav.move.goTo(safeIdx);
     this._refreshBadge();
     const wp = list[safeIdx];
-    if (this.guide && wp) {
+    if (this.guide && this.guide.followEnabled && wp) {
       this.guide.guideToWaypoint(wp.position, wp.name);
     }
   }
@@ -1012,7 +1015,10 @@ export class TourController {
   guideFeed() { this.guide?.feed(); }
   guideCome() { this.guide?.comeToViewer(); }
   guideReact(mood) { this.guide?.react(mood); }
-  guideSetFollow(enabled) { this.guide?.setFollow(enabled); }
+  guideSetFollow(enabled) {
+    this._pendingGuideFollow = !!enabled;
+    this.guide?.setFollow(this._pendingGuideFollow);
+  }
   guideSetSound(enabled) { this.guide?.setSound(enabled); }
   focusHotspot(id) {
     const item = this.hotspots?.focus(id);
