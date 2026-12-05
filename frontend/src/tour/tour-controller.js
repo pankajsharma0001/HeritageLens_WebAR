@@ -401,8 +401,24 @@ export class TourController {
     group.updateMatrix();
     this.scene.add(group);
     this._temple = group;
+    this._templeMats = [];
+    this._sfmClipPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 100);
+    group.traverse((o) => {
+      if (o.isMesh && o.material) {
+        const mats = Array.isArray(o.material) ? o.material : [o.material];
+        for (const m of mats) {
+          if (!this._templeMats.includes(m)) {
+            this._templeMats.push(m);
+          }
+        }
+      }
+    });
     this._sfmPoints = null;
     this._sfmMode = false;
+    this._sfmProgress = 0; // 0 = 100% solid temple, 1 = 100% settled SfM point cloud
+    this._sfmTarget = 0;
+    this._sfmMinY = 0;
+    this._sfmHeight = TOUR_CONFIG.scene.templeHeight || 12;
 
     this._templeCenter.set(0, TOUR_CONFIG.scene.templeHeight * 0.5, 0);
     console.info(`[tour] temple batched: ${originalDraws} → ${batchedDraws} draw calls (tier=${this._tier})`);
@@ -537,6 +553,7 @@ export class TourController {
     if (this.life) this.life.update(dt, this.camera.position);
     if (this.guide) this.guide.update(dt);
     if (this.hotspots) this.hotspots.update(dt, performance.now() * 0.001);
+    if (this._sfmPoints) this._updateSfmTransition(dt);
 
     // Audio: move the emitter to the temple's position IN CAMERA SPACE (the
     // SpatialAudio listener sits at the origin), so distance attenuation tracks
@@ -727,8 +744,9 @@ export class TourController {
 
   /**
    * Toggle between the textured 3D temple mesh and the real 164-camera COLMAP
-   * Structure-from-Motion (SfM) point cloud. Lazy-loads `/assets/models/krishna-sfm.bin`
-   * on first activation and caps vertex draw range on low-end GPUs (1 draw call).
+   * Structure-from-Motion (SfM) point cloud with a GPU-accelerated "atomic
+   * dissolve" transition (swirling golden atoms breaking off the temple and
+   * coalescing into the real SfM scan, 1 single draw call, low-end GPU safe).
    */
   async setSfmMode(enabled) {
     this._sfmMode = !!enabled;
@@ -741,40 +759,197 @@ export class TourController {
         const pos = new Float32Array(buf, 4, count * 3);
         const col = new Uint8Array(buf, 4 + count * 12, count * 3);
 
+        // Sample real surface vertices directly from this._temple so atoms literally
+        // detach from the 3D temple mesh and glide into their exact SfM coordinates!
+        let targetH = TOUR_CONFIG.scene.templeHeight || 12;
+        const templeCenter = new THREE.Vector3(0, 0, 0);
+        let templeMinY = 0;
+        const rawMeshPts = [];
+        if (this._temple) {
+          const prevVis = this._temple.visible;
+          this._temple.visible = true;
+          this._temple.updateMatrixWorld(true);
+          const tBox = new THREE.Box3().setFromObject(this._temple);
+          const tSize = new THREE.Vector3();
+          tBox.getSize(tSize);
+          tBox.getCenter(templeCenter);
+          templeMinY = tBox.min.y;
+          if (tSize.y > 0.5) targetH = tSize.y;
+
+          const invH = 1 / targetH;
+          const v = new THREE.Vector3();
+          this._temple.traverse((o) => {
+            if (!o.isMesh || !o.geometry?.attributes?.position) return;
+            const pa = o.geometry.attributes.position;
+            const stride = Math.max(1, Math.floor(pa.count / 9000));
+            for (let i = 0; i < pa.count; i += stride) {
+              v.fromBufferAttribute(pa, i).applyMatrix4(o.matrixWorld);
+              rawMeshPts.push(
+                (v.x - templeCenter.x) * invH,
+                (v.y - templeMinY) * invH,
+                (v.z - templeCenter.z) * invH,
+              );
+            }
+          });
+          this._temple.visible = prevVis;
+        }
+
+        // Pair each SfM point with a real temple surface vertex in the same height/angle bucket
+        // (O(N) bucket match so base atoms stay at base and spire atoms stay at spire!)
+        const meshPos = new Float32Array(count * 3);
+        const meshN = Math.floor(rawMeshPts.length / 3);
+        if (meshN > 0) {
+          const Y_BINS = 12;
+          const A_BINS = 8;
+          const TOTAL_BINS = Y_BINS * A_BINS;
+          const buckets = Array.from({ length: TOTAL_BINS }, () => []);
+          const binOf = (x, y, z) => {
+            const yb = Math.max(0, Math.min(Y_BINS - 1, Math.floor(y * Y_BINS)));
+            const ang = (Math.atan2(z, x) + Math.PI) / (Math.PI * 2);
+            const ab = Math.max(0, Math.min(A_BINS - 1, Math.floor(ang * A_BINS)));
+            return yb * A_BINS + ab;
+          };
+          for (let i = 0; i < meshN; i++) {
+            const b = binOf(rawMeshPts[i * 3], rawMeshPts[i * 3 + 1], rawMeshPts[i * 3 + 2]);
+            buckets[b].push(i);
+          }
+          const cursors = new Int32Array(TOTAL_BINS);
+          for (let i = 0; i < count; i++) {
+            const sx = pos[i * 3];
+            const sy = pos[i * 3 + 1];
+            const sz = pos[i * 3 + 2];
+            const b = binOf(sx, sy, sz);
+            const list = buckets[b];
+            let mIdx;
+            if (list.length > 0) {
+              mIdx = list[cursors[b] % list.length];
+              cursors[b]++;
+            } else {
+              mIdx = i % meshN;
+            }
+            meshPos[i * 3] = rawMeshPts[mIdx * 3];
+            meshPos[i * 3 + 1] = rawMeshPts[mIdx * 3 + 1];
+            meshPos[i * 3 + 2] = rawMeshPts[mIdx * 3 + 2];
+          }
+        } else {
+          meshPos.set(pos);
+        }
+
+        // Pre-bind ONE horizontal clipping plane onto temple materials once (parked harmlessly
+        // at constant=+100 so Frame 0 has ZERO visual pop, ZERO transparency/depthWrite glitch,
+        // and ZERO per-toggle shader recompilation!).
+        this.renderer.localClippingEnabled = true;
+        this._sfmClipPlane.constant = 100;
+        for (let i = 0; i < this._templeMats.length; i++) {
+          const m = this._templeMats[i];
+          if (!m.clippingPlanes || !m.clippingPlanes.includes(this._sfmClipPlane)) {
+            m.clippingPlanes = [this._sfmClipPlane];
+            m.needsUpdate = true;
+          }
+        }
+
+        // Tiny per-atom timing jitter + organic micro-drift vector
+        const rand = new Float32Array(count * 3);
+        for (let i = 0; i < count; i++) {
+          rand[i * 3] = Math.random();                     // edge peel jitter
+          rand[i * 3 + 1] = (Math.random() - 0.5) * 2.0;   // tangential drift
+          rand[i * 3 + 2] = 0.4 + Math.random() * 0.9;     // outward lift
+        }
+
         const geo = new THREE.BufferGeometry();
         geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+        geo.setAttribute('aMeshPos', new THREE.BufferAttribute(meshPos, 3));
         geo.setAttribute('color', new THREE.BufferAttribute(col, 3, true));
+        geo.setAttribute('aRand', new THREE.BufferAttribute(rand, 3));
         // Points are pre-shuffled so low-end tier draws an evenly distributed 15k subset (1 draw call)
         const maxPts = this._tier === 'low' ? Math.min(count, 15000) : count;
         geo.setDrawRange(0, maxPts);
         geo.computeBoundingSphere();
 
-        const mat = new THREE.PointsMaterial({
-          vertexColors: true,
-          size: this._tier === 'low' ? 0.08 : 0.062,
-          sizeAttenuation: true,
+        const baseSize = this._tier === 'low' ? 68.0 : 56.0;
+        const mat = new THREE.ShaderMaterial({
+          transparent: true,
+          depthWrite: true,
+          uniforms: {
+            uCutNorm: { value: -0.1 },
+            uBaseSize: { value: baseSize },
+            uPixelRatio: { value: this._pr },
+          },
+          vertexShader: `
+            attribute vec3 aMeshPos;
+            attribute vec3 color;
+            attribute vec3 aRand;
+            uniform float uCutNorm;
+            uniform float uBaseSize;
+            uniform float uPixelRatio;
+            varying vec3 vColor;
+            varying float vAlpha;
+            varying float vEdgeGlow;
+
+            void main() {
+              // Each atom stays hidden until the upward clip plane reaches its exact height!
+              float startY = aMeshPos.y - aRand.x * 0.055;
+              float age = clamp((uCutNorm - startY) / 0.44, 0.0, 1.0);
+              // C2 quintic smootherstep: buttery zero-jerk acceleration & landing
+              float t = age * age * age * (age * (age * 6.0 - 15.0) + 10.0);
+
+              // Morph directly from the peeling temple surface vertex -> exact COLMAP SfM point!
+              vec3 p = mix(aMeshPos, position, t);
+
+              // Fluid zero-gravity atomic lift as particles peel off the solid cut boundary
+              float lift = sin(t * 3.14159265);
+              vec2 xz = p.xz;
+              float r = length(xz);
+              vec2 outDir = r > 0.001 ? (xz / r) : vec2(1.0, 0.0);
+              vec2 tanDir = vec2(-outDir.y, outDir.x);
+              p.xz += outDir * (0.068 * aRand.z * lift);
+              p.xz += tanDir * (0.042 * aRand.y * lift);
+              p.y += (0.035 + 0.025 * aRand.z) * lift;
+
+              vec4 mvPos = modelViewMatrix * vec4(p, 1.0);
+              gl_Position = projectionMatrix * mvPos;
+
+              float dist = max(-mvPos.z, 0.8);
+              float sizeBoost = 1.0 + lift * 0.65;
+              gl_PointSize = clamp((uBaseSize * sizeBoost * uPixelRatio) / dist, 1.5, 11.0);
+
+              vColor = color;
+              vAlpha = smoothstep(0.0, 0.08, age);
+              // Subtle luminous shimmer right on the peeling dissolve line
+              vEdgeGlow = sin(clamp(age * 2.2, 0.0, 1.0) * 3.14159265) * 0.55;
+            }
+          `,
+          fragmentShader: `
+            varying vec3 vColor;
+            varying float vAlpha;
+            varying float vEdgeGlow;
+            void main() {
+              vec2 pc = gl_PointCoord - 0.5;
+              float r2 = dot(pc, pc);
+              if (r2 > 0.25 || vAlpha < 0.01) discard;
+              float soft = smoothstep(0.25, 0.09, r2);
+              vec3 edgeTint = vec3(1.0, 0.90, 0.72);
+              vec3 col = mix(vColor, edgeTint, vEdgeGlow * 0.55);
+              gl_FragColor = vec4(col, vAlpha * soft);
+            }
+          `,
         });
+
         const cloud = new THREE.Points(geo, mat);
         cloud.name = 'KrishnaMandirSfM';
-        // Match the exact live world bounding height & center of the Blender temple mesh
-        let targetH = TOUR_CONFIG.scene.templeHeight || 12;
-        if (this._temple) {
-          const prevVis = this._temple.visible;
-          this._temple.visible = true;
-          const tBox = new THREE.Box3().setFromObject(this._temple);
-          this._temple.visible = prevVis;
-          const tSize = new THREE.Vector3();
-          const tCenter = new THREE.Vector3();
-          tBox.getSize(tSize);
-          tBox.getCenter(tCenter);
-          if (tSize.y > 0.5) targetH = tSize.y;
-          cloud.position.set(tCenter.x, tBox.min.y, tCenter.z);
-        }
+        cloud.frustumCulled = false;
+        cloud.position.set(templeCenter.x, templeMinY, templeCenter.z);
         cloud.scale.setScalar(targetH);
         cloud.matrixAutoUpdate = false;
         cloud.updateMatrix();
+        cloud.visible = false;
         this.scene.add(cloud);
         this._sfmPoints = cloud;
+        this._sfmMinY = templeMinY;
+        this._sfmHeight = targetH;
+        // Pre-warm shader programs & drop fetch/compile elapsed time so frame 1 starts buttery at p=0
+        try { this.renderer.compile(this.scene, this.camera); } catch { /* ignore */ }
+        this._clock.getDelta();
         console.info(`[tour/sfm] loaded COLMAP point cloud (${maxPts}/${count} pts, h=${targetH.toFixed(2)}m, tier=${this._tier})`);
       } catch (err) {
         console.warn('[tour/sfm] failed to load point cloud:', err.message);
@@ -783,9 +958,54 @@ export class TourController {
       }
     }
 
-    if (this._temple) this._temple.visible = !this._sfmMode;
-    if (this._sfmPoints) this._sfmPoints.visible = this._sfmMode;
+    this._sfmTarget = this._sfmMode ? 1 : 0;
     return this._sfmMode;
+  }
+
+  /** Advance buttery clipping-plane peel + C2 atomic morph (zero allocations per frame). */
+  _updateSfmTransition(dt) {
+    const cloud = this._sfmPoints;
+    if (!cloud) return;
+
+    const u = cloud.material.uniforms;
+    if (u.uPixelRatio.value !== this._pr) u.uPixelRatio.value = this._pr;
+
+    if (this._sfmProgress === this._sfmTarget) {
+      return;
+    }
+
+    const dur = 1.75; // smooth 1.75 s peel-and-coalesce sweep
+    const step = dt / dur;
+    if (this._sfmTarget > this._sfmProgress) {
+      this._sfmProgress = Math.min(1, this._sfmProgress + step);
+    } else {
+      this._sfmProgress = Math.max(0, this._sfmProgress - step);
+    }
+
+    // Quintic ease across the sweep so start & stop feel weightless and buttery
+    const p = this._sfmProgress;
+    const eased = p * p * p * (p * (p * 6 - 15) + 10);
+
+    // Sweep uCutNorm from -0.06 (below plinth) -> +1.50 (lets top spire atoms finish settling!)
+    const cutNorm = -0.06 + eased * 1.56;
+    u.uCutNorm.value = cutNorm;
+
+    // Move temple clip plane strictly in lockstep with cutNorm (zero opacity/depthWrite pop!)
+    if (this._temple) {
+      if (p <= 0.001) {
+        this._temple.visible = true;
+        this._sfmClipPlane.constant = 100; // clips nothing
+      } else if (cutNorm >= 1.04) {
+        this._temple.visible = false;
+      } else {
+        this._temple.visible = true;
+        const cutWorldY = this._sfmMinY + cutNorm * this._sfmHeight;
+        this._sfmClipPlane.constant = -cutWorldY;
+      }
+    }
+
+    cloud.visible = p > 0.002;
+    cloud.material.depthWrite = p > 0.92;
   }
 
   guideFeed() { this.guide?.feed(); }
