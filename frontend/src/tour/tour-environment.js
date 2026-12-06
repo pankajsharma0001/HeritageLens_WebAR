@@ -30,7 +30,11 @@
 
 import { loadTourDependencies } from '@/ar/deps';
 import { CONFIG, TOUR_CONFIG } from './runtime-config.js';
-import { computePatanSkyEphemeris } from './ephemeris.js';
+// Pure sky maths (no THREE, no AR-controller coupling): real sun/moon + live weather → sky.
+import {
+  buildLivePreset, describeWeather, isNightAt, tweenPreset, applyPrecipUniforms, snapshotRain,
+  DEFAULT_CLOUD_DRIFT, DEFAULT_CIRRUS_DRIFT, PATAN,
+} from '@/ar/sky-model';
 import { assetUrl } from '@/utils/assetUrl';
 
 const { THREE } = await loadTourDependencies();
@@ -73,6 +77,12 @@ export class TourEnvironment {
     this._weatherIsDay = null;
     this._weatherCloud = null;
     this._weatherPrecip = false;
+    this._weather = null;       // full /api/weather payload (raw live-sky inputs)
+    this._live = null;          // metadata of the last live sky (rain/thunder flags…)
+    this._livePreset = null;    // preset currently on screen in realtime mode
+    this._cancelTween = null;
+    this._sim = null;           // weather-simulator override { weather, date } (null = real weather & clock)
+    this.onLook = null;         // optional (preset) => void, called after every applyStyle
     // Audio state guards so update() doesn't re-invoke Web Audio 60×/sec
     this._audioRainOn = false;
     this._audioNightOn = false;
@@ -120,33 +130,88 @@ export class TourEnvironment {
     if (m === 'night' || m === 'night-rain') return e.night;
     if (m === 'dawn' || m === 'dawn-rain') return e.dawn;
     if (m === 'day' || m === 'day-rain') return e.day;
-    // realtime: drive sky phase & sun/moon directions from true astronomical ephemeris at Patan!
-    const ephem = computePatanSkyEphemeris(new Date());
-    const phase = this._weatherIsDay === false ? 'night' : ephem.phase;
-    const base = e[phase] || e.day;
-    const cloud = this._weatherCloud != null ? this._weatherCloud : base.cloudCoverage;
-    return Object.assign({}, base, {
-      cloudCoverage: cloud,
-      lightDir: ephem.sunDir,
-      moonDir: ephem.moonDir,
+    // realtime: continuous sky from the real sun/moon position and live weather.
+    const live = buildLivePreset({
+      weather: this._liveWeather(),
+      date: this._liveDate(),
+      presets: { day: e.day, dawn: e.dawn, night: e.night },
+      lat: this._lat(),
+      lon: this._lon(),
     });
+    this._live = live.live;
+    return live;
+  }
+
+  _lat() { return (CONFIG.weather && CONFIG.weather.latitude != null) ? CONFIG.weather.latitude : PATAN.lat; }
+  _lon() { return (CONFIG.weather && CONFIG.weather.longitude != null) ? CONFIG.weather.longitude : PATAN.lon; }
+
+  /** Realtime: heavier storms flash more often. Fixed modes keep the configured rate. */
+  _strikeScale() {
+    return this._mode() === 'realtime' ? ((this._live && this._live.strikeScale) || 1) : 1;
+  }
+
+  /** Realtime: rain audio follows intensity (drizzle is quiet, snow nearly silent). */
+  _rainAudioScale() {
+    return this._mode() === 'realtime' ? ((this._live && this._live.rainAudioScale) || 1) : 1;
+  }
+
+  /** Realtime only: in a real thunderstorm lightning flashes; plain rain just rains. */
+  _lightningAllowed() {
+    return this._mode() !== 'realtime' || !!(this._live && this._live.thunder);
+  }
+
+  /**
+   * Re-resolve the realtime sky and ease to it, so the sun creeps and weather
+   * changes fade in instead of snapping. No-op outside realtime mode.
+   */
+  applyLive(animate = true, ms = 4000) {
+    if (this._mode() !== 'realtime' || !this.envVisible()) return;
+    const target = this.resolvePreset();
+    if (this.rain) this.rain.visible = this.rainWanted();
+    if (this._cancelTween) { this._cancelTween(); this._cancelTween = null; }
+    const from = this._livePreset;
+    if (!animate || !from) {
+      this.applyStyle(target);
+      this._livePreset = target;
+      return;
+    }
+    this._cancelTween = tweenPreset(from, target, ms, (p) => {
+      this._livePreset = p;
+      this.applyStyle(p);
+    });
+  }
+
+  /** Weather simulator: show `sim` = { weather, date } instead of the real feed; null returns to live. */
+  setSimulation(sim) {
+    this._sim = sim ? { weather: sim.weather, date: sim.date || null } : null;
+    if (this._mode() === 'realtime') this.applyLive(true, 350); // short ease so sliders feel immediate
+  }
+
+  /** Stop any in-flight transition (leaving realtime mode, or disposing). */
+  cancelLive() {
+    if (this._cancelTween) { this._cancelTween(); this._cancelTween = null; }
+    this._livePreset = null;
   }
 
   rainWanted() {
     if (!this.envVisible()) return false;
     const m = this._mode();
     if (m === 'day-rain' || m === 'night-rain' || m === 'dawn-rain') return true;
-    if (m === 'realtime') return !!this._weatherPrecip;
+    if (m === 'realtime') return describeWeather(this._liveWeather()).precipVisible;
     return false;
   }
+
+  /** Weather the live sky should show: the simulator's, if one is running, else the real feed. */
+  _liveWeather() { return this._sim ? this._sim.weather : this._weather; }
+
+  /** Clock the live sky should use: the simulator's fixed time, else now. */
+  _liveDate() { return (this._sim && this._sim.date) || new Date(); }
 
   isNight() {
     const m = this._mode();
     if (m === 'night' || m === 'night-rain') return true;
     if (m === 'none' || m === 'day' || m === 'day-rain' || m === 'dawn' || m === 'dawn-rain') return false;
-    if (this._weatherIsDay != null) return !this._weatherIsDay;
-    const h = new Date().getHours();
-    return !(h >= 6 && h < 18);
+    return isNightAt(this._liveDate(), this._lat(), this._lon());
   }
 
   /* -------------------------------------------------------------------- build */
@@ -201,6 +266,10 @@ export class TourEnvironment {
         moonColor: { value: new THREE.Color('#f6e4bd') },
         moonRadius: { value: 0.11 },
         moonGlow: { value: 0.35 },
+        moonPhase: { value: 0.0 }, // signed phase angle: 0 = full, ±π/2 = quarter, ±π = new; + = waxing
+        cloudDrift: { value: new THREE.Vector3() },  // accumulated main-deck drift (advanced per frame from wind)
+        cirrus: { value: 0.0 },                      // 0..1 coverage of the high cirrus layer
+        cirrusDrift: { value: new THREE.Vector3() },
       },
       vertexShader: `varying vec3 vP;
         void main(){ vP = position;
@@ -212,7 +281,8 @@ export class TourEnvironment {
         uniform float uSunSize;
         uniform float horizonFadeStart, horizonFadeEnd;
         uniform float stars, starDensity, flash, time;
-        uniform float moon, moonRadius, moonGlow;
+        uniform float moon, moonRadius, moonGlow, moonPhase, cirrus;
+        uniform vec3 cloudDrift, cirrusDrift;
         uniform vec3 moonDir, moonColor;
         uniform int uOctaves;
         uniform float uClouds;
@@ -235,6 +305,12 @@ export class TourEnvironment {
             p = p * 2.03 + vec2(17.1, 31.7);
             a *= 0.5;
           }
+          return v;
+        }
+        // Cheap 2D noise for the cirrus layer: at most 3 octaves (and fewer when the quality governor has softened the sky).
+        float fbmL(vec2 p){
+          float v = 0.0, a = 0.5;
+          for (int i = 0; i < 3; i++) { if (i >= uOctaves) break; v += a * noise(p); p *= 2.02; a *= 0.5; }
           return v;
         }
         float hash3D(vec3 p) {
@@ -298,9 +374,28 @@ export class TourEnvironment {
                 float shade = mix(0.7, 1.08, maria) * mix(0.9, 1.02, craters);
                 float limb = sqrt(max(1.0 - rr * rr, 0.0));
                 vec3 surf = moonColor * shade * mix(0.5, 1.0, limb);
-                col = mix(col, surf, disc * moon);
+                // Phase: light the half of the disc that faces the sun. +x here is the
+                // viewer's left, so a waxing moon (phase > 0) is lit on the right.
+                vec3 mn = vec3(muv, sqrt(max(1.0 - rr * rr, 0.0)));
+                vec3 ml = vec3(-sin(moonPhase), 0.0, cos(moonPhase));
+                float lit = smoothstep(-0.03, 0.06, dot(mn, ml));
+                col = mix(col, col * 0.55, disc * moon * (1.0 - lit) * 0.5); // faint earthshine
+                col = mix(col, surf, disc * moon * lit);
               }
             }
+          }
+
+          // Thin high cloud: a cheap second layer of wind-stretched streaks that drifts
+          // faster than the main deck. Skipped when the quality governor turns clouds off.
+          if (cirrus > 0.01 && uClouds > 0.5 && dir.y > 0.02) {
+            vec2 cp = dir.xz / (max(dir.y, 0.0) + 0.3) * 1.6 + cirrusDrift.xz;
+            float cwarp = fbmL(cp * 0.6 + 3.1);
+            float streak = fbmL(vec2(cp.x * 0.55, cp.y * 2.4) + vec2(cwarp * 1.4, cwarp * 0.6));
+            float cth = 1.0 - cirrus * 0.8;
+            float cirrusA = smoothstep(cth, cth + 0.28, streak) * smoothstep(0.02, 0.30, dir.y) * 0.75;
+            float csd = max(dot(dir, normalize(lightDir)), 0.0);
+            vec3 cirrusCol = mix(cloudShadowCol, cloudCol, 0.8) + lightCol * pow(csd, 8.0) * 0.30 * sunBrightness;
+            col = mix(col, cirrusCol, cirrusA);
           }
 
           float finalAlpha = 0.0;
@@ -308,7 +403,9 @@ export class TourEnvironment {
           // Fast dome-projected 2D fbm clouds (~6x fewer hash ops than triple 3D fbm)
           if (uClouds > 0.5 && dir.y > 0.005) {
             vec2 domeUV = (dir.xz / (dir.y + 0.32)) * cloudScale * 1.15;
-            vec2 drift = vec2(time * 0.006, time * 0.004);
+            // Wind-driven drift: cloudDrift is advanced each frame from the live wind. The x2
+            // reproduces the original fixed drift of (0.006, 0.004)/s at the default rate.
+            vec2 drift = cloudDrift.xz * 2.0;
             float warp = noise(domeUV * 0.65 + drift) * 0.65 + noise(domeUV * 1.35 - drift * 0.7) * 0.35;
             float density = fbm(domeUV + vec2(warp * 0.75, -warp * 0.55) + drift);
             float threshold = 1.0 - coverage;
@@ -449,16 +546,22 @@ export class TourEnvironment {
         fallH: { value: fallH },
         dropLen: { value: dropLen },
         fallSpeed: { value: fallH * 2.0 * rc.speed },
+        wind: { value: new THREE.Vector2() },
+        uSnow: { value: 0.0 },
       },
       vertexShader: `
         attribute float vtop; attribute float speed; attribute float seed;
-        uniform float time, fallH, dropLen, fallSpeed;
+        uniform float time, fallH, dropLen, fallSpeed, uSnow;
+        uniform vec2 wind; // horizontal lean per unit of fall (downwind slant)
         void main(){
           float phase = seed * fallH + time * fallSpeed * speed;
-          float y = fallH - mod(phase, fallH);
-          y += vtop * dropLen;
-          vec3 p = vec3(position.x, y, position.z);
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+          float y = fallH - mod(phase, fallH) + vtop * dropLen;
+          float fall = fallH - y;
+          // Drops lean downwind; snow flakes also meander as they sink.
+          vec2 off = wind * fall;
+          float sway = uSnow * fallH * 0.012;
+          off += vec2(sin(phase * 0.9 + seed * 40.0), cos(phase * 0.7 + seed * 23.0)) * sway;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position.x + off.x, y, position.z + off.y, 1.0);
         }`,
       fragmentShader: `
         uniform vec3 color; uniform float opacity;
@@ -470,6 +573,7 @@ export class TourEnvironment {
     this.scene.add(rain);
     this.rain = rain;
     this._rainMat = rainMat;
+    this._rainBase = snapshotRain(rain, rc.color);
   }
 
   /* ------------------------------------------------------------- apply a look */
@@ -506,13 +610,18 @@ export class TourEnvironment {
       if (p.moonColor) u.moonColor.value.set(p.moonColor);
       if (p.moonRadius != null) u.moonRadius.value = p.moonRadius;
       if (p.moonGlow != null) u.moonGlow.value = p.moonGlow;
+      u.moonPhase.value = p.moonPhase != null ? p.moonPhase : 0.0;
+      u.cirrus.value = p.cirrusCoverage != null ? p.cirrusCoverage : 0.0;
+      this._cloudVel = p.cloudDriftVel || DEFAULT_CLOUD_DRIFT;
+      this._cirrusVel = p.cirrusDriftVel || DEFAULT_CIRRUS_DRIFT;
       if (u.uSunSize) u.uSunSize.value = sc.sunSize != null ? sc.sunSize : 1.0; // tour sun-disc size
       u.lightDir.value.set(sunDir[0], sunDir[1], sunDir[2]).normalize();
 
       // Tour-only NIGHT overrides — reposition the moon high + behind the temple
       // and thin/scatter the stars, WITHOUT touching the shared WebAR preset.
       // Only when a moon is present (i.e. night / night-rain).
-      if (u.moon.value > 0.001) {
+      // Skipped for the live sky, which already places the real moon and stars.
+      if (u.moon.value > 0.001 && !p.live) {
         if (sc.nightMoonDir) u.moonDir.value.set(sc.nightMoonDir[0], sc.nightMoonDir[1], sc.nightMoonDir[2]).normalize();
         if (sc.nightMoonRadius != null) u.moonRadius.value = sc.nightMoonRadius;
         if (sc.nightMoonGlow != null) u.moonGlow.value = sc.nightMoonGlow;
@@ -525,7 +634,10 @@ export class TourEnvironment {
       g.stone.value.set(p.groundColor);
       g.grout.value.set(p.groundGrout);
       g.horizon.value.set(p.skyHorizon);
+      g.hazeStart.value = p.groundHazeStart != null ? p.groundHazeStart : 0.9;
+      g.hazeEnd.value = p.groundHazeEnd != null ? p.groundHazeEnd : 0.99;
     }
+    applyPrecipUniforms(this.rain, this._rainBase, p);
     if (this.lights.ambient) {
       this.lights.ambient.intensity = p.ambientIntensity;
       this.lights.ambient.color.set(p.ambientColor);
@@ -533,12 +645,15 @@ export class TourEnvironment {
     if (this.lights.sun) {
       this.lights.sun.intensity = p.lightIntensity;
       this.lights.sun.color.set(p.lightColor);
-      this.lights.sun.position.set(sunDir[0], sunDir[1], sunDir[2]).multiplyScalar(50);
+      // Live skies light the temple from sceneLightDir (sun by day, moon / overhead fill by night).
+      const ld = p.sceneLightDir || sunDir;
+      this.lights.sun.position.set(ld[0], ld[1], ld[2]).multiplyScalar(50);
     }
     if (this.renderer && p.exposure != null) {
       this._baseExposure = p.exposure;
       this.renderer.toneMappingExposure = p.exposure;
     }
+    if (this.onLook) this.onLook(p);
   }
 
   /* --------------------------------------------------------------- per frame */
@@ -554,15 +669,24 @@ export class TourEnvironment {
    * path's _tick storm block. `falloff` is 0..1 (1 = viewer close to the temple).
    */
   update(now, dt, falloff) {
-    if (this.sky) this.sky.material.uniforms.time.value = now;
+    if (this.sky) {
+      const su = this.sky.material.uniforms;
+      su.time.value = now;
+      // Advance cloud drift from the wind-derived velocities (eased by the preset tween).
+      const k = Math.min(dt, 0.25);
+      const cv = this._cloudVel || DEFAULT_CLOUD_DRIFT;
+      const hv = this._cirrusVel || DEFAULT_CIRRUS_DRIFT;
+      su.cloudDrift.value.x += cv[0] * k; su.cloudDrift.value.y += cv[1] * k; su.cloudDrift.value.z += cv[2] * k;
+      su.cirrusDrift.value.x += hv[0] * k; su.cirrusDrift.value.y += hv[1] * k; su.cirrusDrift.value.z += hv[2] * k;
+    }
     if (this._rainMat) this._rainMat.uniforms.time.value = now;
 
     const rainCfg = CONFIG.environment.rain;
     const stormActive = this.rain && this.rain.visible;
 
-    if (stormActive && rainCfg && rainCfg.lightning) {
+    if (stormActive && rainCfg && rainCfg.lightning && this._lightningAllowed()) {
       const iv = rainCfg.strikeInterval;
-      const nextGap = () => iv[0] + Math.random() * (iv[1] - iv[0]);
+      const nextGap = () => (iv[0] + Math.random() * (iv[1] - iv[0])) * this._strikeScale();
       if (this._nextStrike == null) this._nextStrike = now + nextGap();
       if (now >= this._nextStrike) {
         this._flash = 1.0;
@@ -588,9 +712,10 @@ export class TourEnvironment {
       const stormGain = falloff * (aCfg.rainBaseVolume != null ? aCfg.rainBaseVolume : 0.9);
       if (stormActive) {
         if (!this._audioRainOn) { this.audio.startRain(); this._audioRainOn = true; }
-        if (Math.abs(stormGain - this._lastRainVol) > 0.015) {
-          this.audio.setRainVolume(stormGain);
-          this._lastRainVol = stormGain;
+        const rainVol = stormGain * this._rainAudioScale();
+        if (Math.abs(rainVol - this._lastRainVol) > 0.015) {
+          this.audio.setRainVolume(rainVol);
+          this._lastRainVol = rainVol;
         }
       } else if (this._audioRainOn) {
         this.audio.stopRain();
@@ -621,14 +746,12 @@ export class TourEnvironment {
   }
 
   /** Update live-weather facts (realtime mode) and re-apply the look. */
-  setWeather({ isDay, cloud, precip }) {
-    this._weatherIsDay = isDay;
-    this._weatherCloud = cloud;
-    this._weatherPrecip = !!precip;
-    if (this._mode() === 'realtime') {
-      this.applyStyle(this.resolvePreset());
-      if (this.rain) this.rain.visible = this.rainWanted();
-    }
+  setWeather(w) {
+    this._weather = w || null;
+    this._weatherIsDay = w ? w.isDay : null;
+    this._weatherCloud = w ? w.cloud : null;
+    this._weatherPrecip = describeWeather(w).precipVisible;
+    this.applyLive(true);
   }
 
   /* ------------------------------------------------------ quality LOD (governor) */

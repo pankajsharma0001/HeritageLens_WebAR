@@ -1,0 +1,2267 @@
+--- a/backend/routes/weather.js
++++ b/backend/routes/weather.js
+@@ -4,9 +4,16 @@
+  * GET /api/weather
+  *
+  * Proxies the Open-Meteo API for Patan Durbar Square and returns a
+- * clean SceneEnv JSON object — exactly the same shape the frontend
+- * (weather.js mapToScene) already expects, so the only change in the
+- * frontend is the URL it fetches from.
++ * clean JSON object. It carries:
++ *   • the original SceneEnv fields (isDay, cloud, precip, colours…) so older
++ *     clients keep working, and
++ *   • the raw live-sky inputs (cloud layers, precipitation, wind, visibility,
++ *     humidity, pressure, CAPE, solar radiation…) which the frontend's
++ *     sky-model.js turns into a continuous, real-time sky.
++ *
++ * The extended request is tried first; if Open-Meteo rejects any variable
++ * the route falls back to the original 4-variable request, so the weather
++ * mode never breaks — it just gets less detailed.
+  *
+  * WHY PROXY ON THE BACKEND?
+  *   • Caching: we cache for 10 minutes (matching CONFIG.weather.refreshMs)
+@@ -100,6 +107,65 @@
+ }
+ 
+ /* ------------------------------------------------------------------
++   Open-Meteo variables
++------------------------------------------------------------------ */
++const BASIC_VARS = ['temperature_2m', 'is_day', 'cloud_cover', 'weather_code'];
++
++const EXTENDED_VARS = [
++  ...BASIC_VARS,
++  'relative_humidity_2m', 'dew_point_2m', 'pressure_msl',
++  'precipitation', 'rain', 'showers', 'snowfall',
++  'cloud_cover_low', 'cloud_cover_mid', 'cloud_cover_high',
++  'wind_speed_10m', 'wind_direction_10m', 'wind_gusts_10m',
++  'visibility', 'cape',
++  'direct_radiation', 'diffuse_radiation',
++];
++
++const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
++const pct = (v) => (num(v) == null ? null : clamp01(v / 100));
++
++async function fetchCurrent(vars) {
++  const { latitude, longitude, endpoint } = APP_CONFIG.weather;
++  const url =
++    `${endpoint}?latitude=${latitude}&longitude=${longitude}` +
++    `&current=${vars.join(',')}&timezone=Asia%2FKathmandu`;
++  const upstream = await fetch(url, { signal: AbortSignal.timeout(8000) });
++  if (!upstream.ok) {
++    let detail = '';
++    try { detail = (await upstream.text()).slice(0, 200); } catch { /* ignore */ }
++    throw new Error(`Open-Meteo responded with HTTP ${upstream.status} ${detail}`.trim());
++  }
++  return upstream.json();
++}
++
++/** Raw live-sky inputs, in explicit units. Missing values are null. */
++function buildRaw(cur, extended) {
++  return {
++    extended,
++    observedAt: cur.time ?? null,
++    weatherCode: num(cur.weather_code),
++    temperatureC: num(cur.temperature_2m),
++    humidityPct: num(cur.relative_humidity_2m),
++    dewPointC: num(cur.dew_point_2m),
++    pressureHpa: num(cur.pressure_msl),
++    cloudLow: pct(cur.cloud_cover_low),
++    cloudMid: pct(cur.cloud_cover_mid),
++    cloudHigh: pct(cur.cloud_cover_high),
++    precipMm: num(cur.precipitation),
++    rainMm: num(cur.rain),
++    showersMm: num(cur.showers),
++    snowfallCm: num(cur.snowfall),
++    windKmh: num(cur.wind_speed_10m),
++    windDirDeg: num(cur.wind_direction_10m),
++    gustKmh: num(cur.wind_gusts_10m),
++    visibilityM: num(cur.visibility),
++    capeJkg: num(cur.cape),
++    directRadiationWm2: num(cur.direct_radiation),
++    diffuseRadiationWm2: num(cur.diffuse_radiation),
++  };
++}
++
++/* ------------------------------------------------------------------
+    Route handler
+ ------------------------------------------------------------------ */
+ router.get('/', async (req, res) => {
+@@ -108,25 +174,24 @@
+     return res.json({ ..._cache.data, cached: true });
+   }
+ 
+-  const { latitude, longitude, endpoint } = APP_CONFIG.weather;
+-  const url =
+-    `${endpoint}?latitude=${latitude}&longitude=${longitude}` +
+-    `&current=temperature_2m,is_day,cloud_cover,weather_code&timezone=Asia%2FKathmandu`;
+-
+   try {
+-    const upstream = await fetch(url, { signal: AbortSignal.timeout(8000) });
+-    if (!upstream.ok) {
+-      throw new Error(`Open-Meteo responded with HTTP ${upstream.status}`);
++    let json;
++    let extended = true;
++    try {
++      json = await fetchCurrent(EXTENDED_VARS);
++    } catch (err) {
++      // A rejected/failed extended request must not take the weather mode down.
++      console.warn('[/api/weather] Extended request failed, retrying basic:', err.message);
++      extended = false;
++      json = await fetchCurrent(BASIC_VARS);
+     }
+-
+-    const json = await upstream.json();
+     const cur  = json.current ?? {};
+ 
+     const isDay = cur.is_day === 1;
+     const cloud = clamp01((cur.cloud_cover ?? 0) / 100);
+     const code  = cur.weather_code ?? 0;
+ 
+-    const sceneEnv = mapToScene({ isDay, cloud, code });
++    const sceneEnv = { ...mapToScene({ isDay, cloud, code }), ...buildRaw(cur, extended) };
+ 
+     // Store in cache.
+     _cache = { data: sceneEnv, ts: Date.now() };
+--- a/frontend/src/services/api.js
++++ b/frontend/src/services/api.js
+@@ -46,16 +46,70 @@
+ 
+ let _staticWeatherCache = null
+ 
+-async function fetchDirectOpenMeteo() {
+-  if (_staticWeatherCache && Date.now() - _staticWeatherCache.ts < 600000) {
+-    return { ..._staticWeatherCache.data, cached: true }
+-  }
++// Same variable lists as backend/routes/weather.js. The extended request feeds the
++// live sky (cloud layers, wind, precipitation, visibility…); if Open-Meteo rejects
++// any variable we retry with the basic four so the weather mode never breaks.
++const OM_BASIC_VARS = ['temperature_2m', 'is_day', 'cloud_cover', 'weather_code']
++const OM_EXTENDED_VARS = [
++  ...OM_BASIC_VARS,
++  'relative_humidity_2m', 'dew_point_2m', 'pressure_msl',
++  'precipitation', 'rain', 'showers', 'snowfall',
++  'cloud_cover_low', 'cloud_cover_mid', 'cloud_cover_high',
++  'wind_speed_10m', 'wind_direction_10m', 'wind_gusts_10m',
++  'visibility', 'cape',
++  'direct_radiation', 'diffuse_radiation',
++]
++const omNum = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null)
++const omPct = (v) => (omNum(v) == null ? null : clamp01(v / 100))
++
++async function fetchOpenMeteoCurrent(vars) {
+   const url =
+     'https://api.open-meteo.com/v1/forecast?latitude=27.6727&longitude=85.3253'
+-    + '&current=temperature_2m,is_day,cloud_cover,weather_code&timezone=Asia%2FKathmandu'
++    + `&current=${vars.join(',')}&timezone=Asia%2FKathmandu`
+   const res = await fetch(url, { signal: AbortSignal.timeout ? AbortSignal.timeout(7000) : undefined })
+   if (!res.ok) throw new Error(`Open-Meteo HTTP ${res.status}`)
+-  const json = await res.json()
++  return res.json()
++}
++
++/** Raw live-sky inputs in explicit units (identical to backend/routes/weather.js buildRaw). */
++function buildRawWeather(cur, extended) {
++  return {
++    extended,
++    observedAt: cur.time ?? null,
++    weatherCode: omNum(cur.weather_code),
++    temperatureC: omNum(cur.temperature_2m),
++    humidityPct: omNum(cur.relative_humidity_2m),
++    dewPointC: omNum(cur.dew_point_2m),
++    pressureHpa: omNum(cur.pressure_msl),
++    cloudLow: omPct(cur.cloud_cover_low),
++    cloudMid: omPct(cur.cloud_cover_mid),
++    cloudHigh: omPct(cur.cloud_cover_high),
++    precipMm: omNum(cur.precipitation),
++    rainMm: omNum(cur.rain),
++    showersMm: omNum(cur.showers),
++    snowfallCm: omNum(cur.snowfall),
++    windKmh: omNum(cur.wind_speed_10m),
++    windDirDeg: omNum(cur.wind_direction_10m),
++    gustKmh: omNum(cur.wind_gusts_10m),
++    visibilityM: omNum(cur.visibility),
++    capeJkg: omNum(cur.cape),
++    directRadiationWm2: omNum(cur.direct_radiation),
++    diffuseRadiationWm2: omNum(cur.diffuse_radiation),
++  }
++}
++
++async function fetchDirectOpenMeteo() {
++  if (_staticWeatherCache && Date.now() - _staticWeatherCache.ts < 600000) {
++    return { ..._staticWeatherCache.data, cached: true }
++  }
++  let json
++  let extended = true
++  try {
++    json = await fetchOpenMeteoCurrent(OM_EXTENDED_VARS)
++  } catch {
++    extended = false
++    json = await fetchOpenMeteoCurrent(OM_BASIC_VARS)
++  }
+   const cur = json.current ?? {}
+   const isDay = cur.is_day === 1
+   const cloud = clamp01((cur.cloud_cover ?? 0) / 100)
+@@ -86,8 +140,9 @@
+         audioToneFactor: precip ? 0.7 : 1.0,
+       }
+ 
+-  _staticWeatherCache = { data, ts: Date.now() }
+-  return data
++  const merged = { ...data, ...buildRawWeather(cur, extended) }
++  _staticWeatherCache = { data: merged, ts: Date.now() }
++  return merged
+ }
+ 
+ async function fetchStaticJson(relPath) {
+--- /dev/null
++++ b/frontend/src/ar/sky-model.js
+@@ -0,0 +1,567 @@
++/**
++ * HeritageLens — Live Sky Model
++ * ------------------------------------------------------------------
++ * Pure functions (no THREE.js, no DOM) that turn
++ *     real weather (from /api/weather)  +  the real time  +  Patan's lat/lon
++ * into a *continuous* sky preset — the same shape as the hand-tuned
++ * `day` / `dawn` / `night` presets in appConfig.js, so the existing sky
++ * shader, lights and ground can render it unchanged.
++ *
++ * What it adds over the old three-preset switch:
++ *   • Real sun position   → smooth dawn, sunrise, golden hour, sunset, twilight
++ *   • Real moon position  → correct rise/set, phase and brightness
++ *   • Layered cloud data  → overcast greying, storm darkening, wet ground
++ *   • Visibility/humidity → haze and mist
++ *   • Direct radiation    → how strong the sunlight really is
++ *   • Wind                → cloud drift speed/direction, rain slant, gustiness
++ *   • Precipitation type  → drizzle / rain / downpour / snow look, thunder rate
++ *
++ * Shared by the WebAR controller and the Virtual Tour environment.
++ */
++
++const RAD = Math.PI / 180
++const DAY_MS = 864e5
++const J1970 = 2440588
++const J2000 = 2451545
++const OBLIQUITY = RAD * 23.4397
++
++export const PATAN = Object.freeze({ lat: 27.6744, lon: 85.3249 })
++
++/** Cloud drift (noise units / second) used by the fixed presets — matches the old time-based drift. */
++export const DEFAULT_CLOUD_DRIFT = Object.freeze([0.003, 0.001, 0.002])
++export const DEFAULT_CIRRUS_DRIFT = Object.freeze([0.005, 0.0, 0.003])
++
++/* ------------------------------------------------------------------ utils */
++
++const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v))
++const clamp01 = (v) => clamp(v, 0, 1)
++const lerp = (a, b, t) => a + (b - a) * t
++const smooth = (t) => {
++  const x = clamp01(t)
++  return x * x * (3 - 2 * x)
++}
++const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null)
++
++const HEX = /^#[0-9a-f]{6}$/i
++const isHex = (s) => typeof s === 'string' && HEX.test(s)
++
++function hexToRgb(h) {
++  const n = parseInt(h.slice(1), 16)
++  return [(n >> 16) & 255, (n >> 8) & 255, n & 255]
++}
++function rgbToHex(r, g, b) {
++  const c = (v) => clamp(Math.round(v), 0, 255).toString(16).padStart(2, '0')
++  return `#${c(r)}${c(g)}${c(b)}`
++}
++/** Blend two '#rrggbb' colours. */
++export function mixHex(a, b, t) {
++  const A = hexToRgb(a)
++  const B = hexToRgb(b)
++  const f = clamp01(t)
++  return rgbToHex(lerp(A[0], B[0], f), lerp(A[1], B[1], f), lerp(A[2], B[2], f))
++}
++/** Multiply a '#rrggbb' colour's brightness. */
++function scaleHex(h, k) {
++  const c = hexToRgb(h)
++  return rgbToHex(c[0] * k, c[1] * k, c[2] * k)
++}
++
++/* ------------------------------------------------- sun & moon (low-precision
++   astronomical formulas, accurate to well under a degree — plenty for a sky) */
++
++const toDays = (date) => date.valueOf() / DAY_MS - 0.5 + J1970 - J2000
++
++const rightAscension = (l, b) =>
++  Math.atan2(Math.sin(l) * Math.cos(OBLIQUITY) - Math.tan(b) * Math.sin(OBLIQUITY), Math.cos(l))
++const declination = (l, b) =>
++  Math.asin(Math.sin(b) * Math.cos(OBLIQUITY) + Math.cos(b) * Math.sin(OBLIQUITY) * Math.sin(l))
++const siderealTime = (d, lw) => RAD * (280.16 + 360.9856235 * d) - lw
++const altitudeOf = (H, phi, dec) =>
++  Math.asin(Math.sin(phi) * Math.sin(dec) + Math.cos(phi) * Math.cos(dec) * Math.cos(H))
++const azimuthOf = (H, phi, dec) =>
++  Math.atan2(Math.sin(H), Math.cos(H) * Math.sin(phi) - Math.tan(dec) * Math.cos(phi))
++
++function sunCoords(d) {
++  const M = RAD * (357.5291 + 0.98560028 * d)
++  const C = RAD * (1.9148 * Math.sin(M) + 0.02 * Math.sin(2 * M) + 0.0003 * Math.sin(3 * M))
++  const L = M + C + RAD * 102.9372 + Math.PI
++  return { dec: declination(L, 0), ra: rightAscension(L, 0) }
++}
++
++function moonCoords(d) {
++  const L = RAD * (218.316 + 13.176396 * d)
++  const M = RAD * (134.963 + 13.064993 * d)
++  const F = RAD * (93.272 + 13.22935 * d)
++  const l = L + RAD * 6.289 * Math.sin(M)
++  const b = RAD * 5.128 * Math.sin(F)
++  return { ra: rightAscension(l, b), dec: declination(l, b), dist: 385001 - 20905 * Math.cos(M) }
++}
++
++/** Sun elevation above the horizon and azimuth (degrees, from north, clockwise). */
++export function sunPosition(date = new Date(), lat = PATAN.lat, lon = PATAN.lon) {
++  const d = toDays(date)
++  const c = sunCoords(d)
++  const H = siderealTime(d, RAD * -lon) - c.ra
++  const phi = RAD * lat
++  return {
++    elevationDeg: altitudeOf(H, phi, c.dec) / RAD,
++    // formulas give azimuth from south, westward → convert to from-north, clockwise
++    azimuthDeg: (azimuthOf(H, phi, c.dec) / RAD + 180 + 360) % 360,
++  }
++}
++
++/**
++ * Moon elevation/azimuth plus phase.
++ *   phase     0 = new, 0.25 = first quarter, 0.5 = full, 0.75 = last quarter
++ *   fraction  illuminated fraction of the disc (0..1)
++ *   phaseAngle  signed radians for the sky shader: 0 = full, ±π/2 = quarter,
++ *               ±π = new; positive while waxing, negative while waning
++ */
++export function moonPosition(date = new Date(), lat = PATAN.lat, lon = PATAN.lon) {
++  const d = toDays(date)
++  const m = moonCoords(d)
++  const H = siderealTime(d, RAD * -lon) - m.ra
++  const phi = RAD * lat
++  let h = altitudeOf(H, phi, m.dec)
++  const hc = Math.max(h, 0)
++  h += 0.0002967 / Math.tan(hc + 0.00312536 / (hc + 0.08901179)) // refraction
++
++  const s = sunCoords(d)
++  const SUN_DIST = 149598000
++  const phiAng = Math.acos(
++    Math.sin(s.dec) * Math.sin(m.dec) + Math.cos(s.dec) * Math.cos(m.dec) * Math.cos(s.ra - m.ra),
++  )
++  const inc = Math.atan2(SUN_DIST * Math.sin(phiAng), m.dist - SUN_DIST * Math.cos(phiAng))
++  const angle = Math.atan2(
++    Math.cos(s.dec) * Math.sin(s.ra - m.ra),
++    Math.sin(s.dec) * Math.cos(m.dec) - Math.cos(s.dec) * Math.sin(m.dec) * Math.cos(s.ra - m.ra),
++  )
++  const waxing = angle < 0
++  return {
++    elevationDeg: h / RAD,
++    azimuthDeg: (azimuthOf(H, phi, m.dec) / RAD + 180 + 360) % 360,
++    fraction: (1 + Math.cos(inc)) / 2,
++    phase: 0.5 + (0.5 * inc * (waxing ? -1 : 1)) / Math.PI,
++    phaseAngle: waxing ? inc : -inc,
++  }
++}
++
++/** Azimuth (from north, clockwise) + elevation → scene direction. North = −Z, East = +X, up = +Y. */
++export function dirFromAzEl(azDeg, elDeg) {
++  const az = azDeg * RAD
++  const el = elDeg * RAD
++  return [Math.sin(az) * Math.cos(el), Math.sin(el), -Math.cos(az) * Math.cos(el)]
++}
++
++/** True once the sun is far enough below the horizon that it is properly night. */
++export function isNightAt(date = new Date(), lat = PATAN.lat, lon = PATAN.lon) {
++  return sunPosition(date, lat, lon).elevationDeg < -3
++}
++
++/* -------------------------------------------------------- weather → facts */
++
++const RAINY = new Set(['drizzle', 'rain', 'showers', 'thunderstorm'])
++
++// Perceived intensity (0..1) for each WMO weather code, used as a floor so a
++// "heavy rain" code never looks lighter than its label even if mm data is low.
++const CODE_INTENSITY = {
++  51: 0.12, 53: 0.2, 55: 0.3, 56: 0.15, 57: 0.3,
++  61: 0.3, 63: 0.55, 65: 0.85, 66: 0.3, 67: 0.7,
++  80: 0.35, 81: 0.65, 82: 0.95,
++  95: 0.7, 96: 0.85, 99: 1.0,
++}
++
++const SNOW_INTENSITY = { 71: 0.25, 73: 0.5, 75: 0.85, 77: 0.3, 85: 0.4, 86: 0.8 }
++
++function precipTypeOf(code, precipMm, snowCm) {
++  if (code >= 95) return 'thunderstorm'
++  if ((code >= 71 && code <= 77) || code === 85 || code === 86) return 'snow'
++  if (code >= 80 && code <= 82) return 'showers'
++  if (code >= 61 && code <= 67) return 'rain'
++  if (code >= 51 && code <= 57) return 'drizzle'
++  if (snowCm > 0) return 'snow'
++  if (precipMm >= 0.2) return 'rain'
++  return 'none'
++}
++
++/**
++ * Turn the raw /api/weather JSON into the facts the sky needs. Tolerates the
++ * old 4-field response (isDay / cloud / precip only) and null/missing values,
++ * so a partly-failed upstream request still produces a sensible sky.
++ */
++export function describeWeather(raw) {
++  const r = raw || {}
++  const known = !!raw
++
++  const cloudTotal = num(r.cloud) != null ? clamp01(r.cloud) : null
++  const c = cloudTotal ?? 0
++  const code = num(r.weatherCode) ?? 0
++  const precipMm = num(r.precipMm) ?? 0
++  const snowCm = num(r.snowfallCm) ?? 0
++
++  let precipType = precipTypeOf(code, precipMm, snowCm)
++  if (precipType === 'none' && num(r.weatherCode) == null && r.precip) precipType = 'rain' // old API shape
++  const rainy = RAINY.has(precipType)
++
++  let rainIntensity = 0
++  if (rainy) {
++    const byMm = clamp01(Math.log1p(precipMm) / Math.log1p(12))
++    rainIntensity = Math.max(CODE_INTENSITY[code] ?? 0, byMm, num(r.weatherCode) == null ? 0.5 : 0.1)
++  }
++
++  const snowy = precipType === 'snow'
++  let snowIntensity = 0
++  if (snowy) {
++    const byCm = clamp01(Math.log1p(snowCm) / Math.log1p(3))
++    snowIntensity = Math.max(SNOW_INTENSITY[code] ?? 0, byCm, 0.15)
++  }
++
++  const vis = num(r.visibilityM)
++  const rh = num(r.humidityPct)
++  const fogCode = code === 45 || code === 48
++  const haze = clamp01(
++    Math.max(
++      vis != null ? (20000 - vis) / 19000 : 0,
++      rh != null ? ((rh - 85) / 15) * 0.35 : 0,
++      fogCode ? 0.9 : 0,
++    ),
++  )
++
++  return {
++    known,
++    isDay: r.isDay ?? null,
++    code,
++    cloudTotal,
++    // true when the API gave real low/mid/high layers (false for the old 4-field response)
++    layered: num(r.cloudLow) != null || num(r.cloudMid) != null || num(r.cloudHigh) != null,
++    cloudLow: num(r.cloudLow) != null ? clamp01(r.cloudLow) : c,
++    cloudMid: num(r.cloudMid) != null ? clamp01(r.cloudMid) : c,
++    cloudHigh: num(r.cloudHigh) != null ? clamp01(r.cloudHigh) : c,
++    precipType,
++    rainy,
++    rainIntensity,
++    snowy,
++    snowIntensity,
++    precipVisible: rainy || snowy, // anything the precipitation layer should draw
++    thunder: precipType === 'thunderstorm',
++    haze,
++    windKnown: num(r.windKmh) != null,
++    windKmh: num(r.windKmh) ?? 0,
++    windDirDeg: num(r.windDirDeg) ?? 0,
++    gustKmh: num(r.gustKmh) ?? 0,
++    tempC: num(r.temperatureC),
++    pressureHpa: num(r.pressureHpa),
++    directRadiation: num(r.directRadiationWm2),
++  }
++}
++
++/* ------------------------------------------------------- preset arithmetic */
++
++/**
++ * Blend two presets. Numbers and '#hex' colours and numeric arrays are
++ * interpolated; keys that exist in only one preset are carried over; anything
++ * else (booleans, strings) switches at the half-way point.
++ */
++export function lerpPreset(a, b, t) {
++  const out = {}
++  const keys = new Set([...Object.keys(a || {}), ...Object.keys(b || {})])
++  for (const k of keys) {
++    const av = a?.[k]
++    const bv = b?.[k]
++    if (av === undefined) out[k] = bv
++    else if (bv === undefined) out[k] = av
++    else if (typeof av === 'number' && typeof bv === 'number') out[k] = lerp(av, bv, t)
++    else if (isHex(av) && isHex(bv)) out[k] = mixHex(av, bv, t)
++    else if (
++      Array.isArray(av) && Array.isArray(bv) && av.length === bv.length &&
++      av.every((x) => typeof x === 'number') && bv.every((x) => typeof x === 'number')
++    ) out[k] = av.map((x, i) => lerp(x, bv[i], t))
++    else if (av && bv && typeof av === 'object' && typeof bv === 'object' && !Array.isArray(av)) {
++      out[k] = lerpPreset(av, bv, t)
++    } else out[k] = t < 0.5 ? av : bv
++  }
++  return out
++}
++
++/**
++ * Ease from one preset to another over `ms`, calling onFrame(preset) each
++ * animation frame. Returns a cancel function. Falls back to an instant jump
++ * where requestAnimationFrame is unavailable.
++ */
++export function tweenPreset(from, to, ms, onFrame, onDone) {
++  const hasRaf = typeof requestAnimationFrame === 'function'
++  if (!hasRaf || !from || !(ms > 0)) {
++    onFrame(to)
++    if (onDone) onDone()
++    return () => {}
++  }
++  let raf = 0
++  let cancelled = false
++  const t0 = performance.now()
++  const step = (now) => {
++    if (cancelled) return
++    const t = Math.min(1, (now - t0) / ms)
++    onFrame(t >= 1 ? to : lerpPreset(from, to, smooth(t)))
++    if (t < 1) raf = requestAnimationFrame(step)
++    else if (onDone) onDone()
++  }
++  raf = requestAnimationFrame(step)
++  return () => {
++    cancelled = true
++    cancelAnimationFrame(raf)
++  }
++}
++
++/* ------------------------------------------------------------ live preset */
++
++/**
++ * Build the sky for a given moment and weather.
++ *
++ * @param {object}  o
++ * @param {object}  [o.weather]  raw /api/weather JSON (or null → clear-ish sky)
++ * @param {Date}    [o.date]
++ * @param {{day:object,dawn:object,night:object}} o.presets  hand-tuned anchors from config
++ * @param {number}  [o.lat]
++ * @param {number}  [o.lon]
++ * @returns {object} a preset compatible with the existing sky/ground/light code,
++ *   plus `live` metadata (sun/moon elevation, rain & storm flags, haze).
++ */
++export function buildLivePreset({ weather, date = new Date(), presets, lat = PATAN.lat, lon = PATAN.lon }) {
++  const { day, dawn, night } = presets
++  const w = describeWeather(weather)
++  const sun = sunPosition(date, lat, lon)
++  const moon = moonPosition(date, lat, lon)
++  const el = sun.elevationDeg
++
++  /* 1 — base palette from the sun's height: night → twilight/golden → day */
++  // A blend of the orange `dawn` and blue `day` presets goes grey in the middle,
++  // so a pale-gold "golden hour" anchor sits between them.
++  const golden = {
++    ...lerpPreset(dawn, day, 0.55),
++    skyHorizon: '#ecc79c',
++    cloudColor: '#fbe6cf',
++  }
++  let base
++  if (el <= -12) base = night
++  else if (el < 0) base = lerpPreset(night, dawn, smooth((el + 12) / 12))
++  else if (el < 9) base = lerpPreset(dawn, golden, smooth(el / 9))
++  else if (el < 22) base = lerpPreset(golden, day, smooth((el - 9) / 13))
++  else base = day
++
++  const daylight = smooth((el + 4) / 14)       // 0 at night … 1 by ~10° elevation
++  const sunRamp = smooth((el + 14) / 12)       // sun glow fades out below the horizon
++
++  /* 2 — how overcast / hazy / wet is it? */
++  const cover = w.cloudTotal != null ? w.cloudTotal : (day.cloudCoverage ?? 0.5)
++  // Thick low cloud darkens the sky far more than thin high cirrus.
++  const overcast = clamp01(0.6 * w.cloudLow + 0.3 * w.cloudMid + 0.1 * w.cloudHigh)
++  // Light, broken cloud should not desaturate the sky — greying starts past ~20% thick cloud.
++  const grey = smooth((overcast - 0.2) / 0.8)
++  const rainI = w.rainy ? w.rainIntensity : 0
++  const wet = smooth(rainI * 1.6)
++  const haze = w.haze
++
++  const greyTone = mixHex('#1f2536', '#a5adb7', daylight)
++  const hazeTone = mixHex('#3b4259', '#d4ccbd', daylight)
++
++  /* 3 — how strong is the sunlight? Prefer measured radiation when we have it. */
++  let sunStrength = 1 - 0.9 * grey
++  if (w.directRadiation != null && el > 8) {
++    const clearSky = 900 * Math.sin(el * RAD)
++    sunStrength = lerp(sunStrength, clamp01(w.directRadiation / clearSky), 0.6)
++  }
++  sunStrength = clamp01(sunStrength * (1 - 0.5 * haze))
++
++  /* 4 — apply the weather to the palette */
++  const storm = 1 - 0.35 * rainI * daylight // storms darken the daytime sky/clouds
++  let skyZenith = mixHex(base.skyZenith, scaleHex(greyTone, 0.9), 0.7 * grey)
++  let skyHorizon = mixHex(base.skyHorizon, scaleHex(greyTone, 1.08), 0.65 * grey)
++  skyZenith = mixHex(skyZenith, hazeTone, 0.25 * haze)
++  skyHorizon = mixHex(skyHorizon, hazeTone, 0.6 * haze)
++  skyZenith = scaleHex(skyZenith, storm)
++  skyHorizon = scaleHex(skyHorizon, storm)
++
++  const cloudColor = scaleHex(mixHex(base.cloudColor, greyTone, 0.85 * grey), storm)
++  const cloudShadowColor = scaleHex(
++    mixHex(base.cloudShadowColor ?? day.cloudShadowColor, scaleHex(greyTone, 0.6), grey),
++    storm,
++  )
++  const lightColor = mixHex(base.lightColor, '#dfe4ea', 0.6 * grey)
++
++  /* 5 — moon: visible only once the sun is down, and only while above the horizon */
++  const nightFactor = 1 - smooth((el + 8) / 8)
++  const moonUp = smooth((moon.elevationDeg + 1) / 7)
++  const moonIntensity = nightFactor * moonUp * (1 - 0.85 * overcast)
++  const moonLight = moonUp * moon.fraction // how much real moonlight there is
++
++  /* 6 — stars: dark sky, no cloud, no haze */
++  const starIntensity =
++    smooth((-el - 3) / 12) * (1 - Math.pow(cover, 1.2) * 0.95) * (1 - 0.8 * haze)
++
++  /* 7 — directions */
++  const sunDir = dirFromAzEl(sun.azimuthDeg, el)
++  const moonDir = dirFromAzEl(moon.azimuthDeg, moon.elevationDeg)
++  // The temple's directional light follows the sun by day, the moon (or a dim
++  // overhead fill) by night — never from below the ground.
++  const fallbackDir = night.lightDir || [0.35, 0.75, -0.25]
++  const nightDir = moon.elevationDeg > 5 ? moonDir : fallbackDir
++  const blend = smooth((2 - el) / 6)
++  const sd = [0, 1, 2].map((i) => lerp(sunDir[i], nightDir[i], blend))
++  sd[1] = Math.max(sd[1], 0.08)
++  const sceneLightDir = sd
++
++  /* 8 — scene lights */
++  const dayLight = lerp(dawn.lightIntensity ?? 1.4, day.lightIntensity ?? 1.4, smooth(el / 20))
++  const nightLight = (night.lightIntensity ?? 0.45) * (0.45 + 0.55 * moonLight)
++  const sunLightRamp = smooth((el + 3) / 6)    // direct light is on by the time the sun clears the horizon
++  const lightIntensity = lerp(nightLight, dayLight * (0.2 + 0.8 * sunStrength), sunLightRamp)
++  const ambientIntensity = (base.ambientIntensity ?? 0.5) * (1 + 0.25 * grey)
++  const exposure = (base.exposure ?? 0.6) * (1 - 0.1 * grey)
++
++  /* 9 — clouds: coverage from real cover, thicker/softer when overcast */
++  // Layers: the main (low + mid) deck covers whatever either layer covers; thin high
++  // cloud is drawn separately as drifting cirrus streaks. Without layer data, fall
++  // back to total cover on the main deck only.
++  const mainCover = w.layered ? 1 - (1 - w.cloudLow) * (1 - w.cloudMid) : cover
++  // A 100% cover would make the deck a flat, featureless veil (every pixel past the
++  // cloud threshold). Compress the top of the range so a full overcast still shows
++  // the mottled, darker-and-lighter structure of a real cloud deck.
++  const rawCover = clamp01(0.02 + mainCover)
++  const cloudCoverage = rawCover > 0.84 ? 0.84 + (rawCover - 0.84) * 0.25 : rawCover
++  const cirrusCoverage = w.layered ? clamp01(Math.pow(w.cloudHigh, 0.9)) : 0
++  const cloudSharp = lerp(base.cloudSharp ?? 0.23, 0.6, grey)
++  const cloudScale = lerp(base.cloudScale ?? 1.6, 1.2, grey)
++  const cloudShadow = lerp(base.cloudShadow ?? 0.45, 0.8, grey)
++
++  /* 10 — ground: darker when wet */
++  const wetK = 1 - 0.4 * wet
++  const groundColor = scaleHex(base.groundColor, wetK)
++  const groundGrout = scaleHex(base.groundGrout, wetK)
++
++  /* 11 — wind: clouds drift downwind (faster aloft, on a slightly different heading) */
++  const effWind = w.windKmh * 0.7 + Math.max(w.gustKmh, w.windKmh) * 0.3
++  const toAz = w.windDirDeg + 180 // wind direction is where it blows FROM
++  const mv = dirFromAzEl(toAz, 0)
++  const mvHigh = dirFromAzEl(toAz + 25, 0)
++  const spLow = clamp(0.0025 + 0.0003 * effWind, 0.0025, 0.02)
++  const spHigh = clamp(spLow * 1.8, 0.004, 0.035)
++  // The noise field is sampled at (p + drift), so the pattern moves opposite to the drift.
++  const cloudDriftVel = w.windKnown
++    ? [-mv[0] * spLow, 0.001 + 0.00005 * effWind, -mv[2] * spLow]
++    : [...DEFAULT_CLOUD_DRIFT]
++  const cirrusDriftVel = w.windKnown
++    ? [-mvHigh[0] * spHigh, 0, -mvHigh[2] * spHigh]
++    : [...DEFAULT_CIRRUS_DRIFT]
++
++  /* 12 — precipitation: drizzle → rain → downpour, or snow */
++  const pI = w.precipVisible ? (w.snowy ? w.snowIntensity : w.rainIntensity) : 0
++  const snow = w.snowy ? 1 : 0
++  const slope = Math.min(0.6, effWind / 50) * (snow ? 0.6 : 1) // how far drops lean downwind
++  const rainDensity = snow ? clamp(0.15 + 0.85 * pI, 0, 1) : clamp(0.1 + 0.9 * Math.pow(pI, 0.75), 0, 1)
++
++  /* 13 — ground haze: mist swallows the paving closer in */
++  const groundHazeStart = lerp(base.groundHazeStart ?? 0.9, 0.3, haze)
++  const groundHazeEnd = lerp(base.groundHazeEnd ?? 0.99, 0.8, haze)
++
++  const sunBrightness =
++    // sunStrength^1.6: the disc stays clear in broken cloud, but vanishes behind thick overcast.
++    lerp(dawn.sunBrightness ?? 0.85, day.sunBrightness ?? 1.2, smooth(el / 20)) * sunRamp * Math.pow(sunStrength, 1.6)
++
++  return {
++    ...base,
++    skyZenith,
++    skyHorizon,
++    lightColor,
++    sunBrightness,
++    cloudColor,
++    cloudShadowColor,
++    cloudCoverage,
++    cirrusCoverage,
++    cloudDriftVel,
++    cirrusDriftVel,
++    cloudScale,
++    cloudSharp,
++    cloudShadow,
++    groundColor,
++    groundGrout,
++    groundHazeStart,
++    groundHazeEnd,
++    rainDensity,
++    rainOpacityScale: snow ? 1.6 : lerp(0.7, 1.35, pI),
++    rainSpeedScale: snow ? 0.14 : lerp(0.6, 1.3, pI),
++    rainLenScale: snow ? 0.16 : lerp(0.55, 1.25, pI),
++    rainSlant: [mv[0] * slope, mv[2] * slope],
++    snow,
++    starIntensity: clamp01(starIntensity),
++    starDensity: (night.starDensity ?? 1) * (1 - 0.7 * haze),
++    moonIntensity: clamp01(moonIntensity),
++    moonDir,
++    moonColor: night.moonColor,
++    moonRadius: night.moonRadius,
++    moonGlow: (night.moonGlow ?? 0.4) * (0.15 + 0.85 * moon.fraction),
++    moonPhase: moon.phaseAngle,
++    lightDir: sunDir,
++    sceneLightDir,
++    lightIntensity,
++    ambientIntensity,
++    exposure,
++    live: {
++      sunElevationDeg: el,
++      sunAzimuthDeg: sun.azimuthDeg,
++      moonElevationDeg: moon.elevationDeg,
++      moonPhase: moon.phase,
++      moonFraction: moon.fraction,
++      isNight: el < -3,
++      overcast,
++      haze,
++      rainy: w.rainy,
++      rainIntensity: rainI,
++      precipType: w.precipType,
++      thunder: w.thunder,
++      snowy: w.snowy,
++      precipVisible: w.precipVisible,
++      precipIntensity: pI,
++      // heavier storms flash more often (interval multiplier) …
++      strikeScale: w.thunder ? lerp(1.4, 0.55, pI) : 1,
++      // … and rain audio follows intensity (snow is nearly silent)
++      rainAudioScale: snow ? 0.12 : lerp(0.35, 1, pI),
++      windKmh: w.windKmh,
++      windDirDeg: w.windDirDeg,
++      weatherKnown: w.known,
++    },
++  }
++}
++
++/* ------------------------------------------------- precipitation → rain mesh */
++
++/** Snapshot the rain material's configured look so live presets can scale it and fixed presets can restore it. */
++export function snapshotRain(rainMesh, colorHex) {
++  const u = rainMesh.material.uniforms
++  return {
++    opacity: u.opacity.value,
++    fallSpeed: u.fallSpeed.value,
++    dropLen: u.dropLen.value,
++    colorHex,
++    drops: rainMesh.geometry.getAttribute('position').count / 2,
++  }
++}
++
++/**
++ * Paint a preset's precipitation onto the rain LineSegments. Presets without the
++ * live fields (the fixed day/dawn/night modes) restore the configured look.
++ * Duck-typed against THREE objects so this module stays THREE-free.
++ */
++export function applyPrecipUniforms(rainMesh, base, p) {
++  if (!rainMesh || !base) return
++  const u = rainMesh.material.uniforms
++  const dens = clamp01(p.rainDensity ?? 1)
++  rainMesh.geometry.setDrawRange(0, Math.max(1, Math.floor(base.drops * dens)) * 2)
++  u.opacity.value = Math.min(1, base.opacity * (p.rainOpacityScale ?? 1))
++  u.fallSpeed.value = base.fallSpeed * (p.rainSpeedScale ?? 1)
++  u.dropLen.value = base.dropLen * (p.rainLenScale ?? 1)
++  const snow = clamp01(p.snow ?? 0)
++  u.uSnow.value = snow
++  const sl = p.rainSlant || [0, 0]
++  u.wind.value.set(sl[0], sl[1])
++  u.color.value.set(snow > 0 ? mixHex(base.colorHex, '#f4f7ff', snow) : base.colorHex)
++}
+--- /dev/null
++++ b/frontend/src/ar/sim-weather.js
+@@ -0,0 +1,186 @@
++/**
++ * HeritageLens — Weather Simulator model
++ * ------------------------------------------------------------------
++ * Pure helpers behind the on-screen weather simulator. A simple slider state
++ * (clouds, precipitation type + strength, wind, visibility, time of day…) is
++ * turned into the same raw weather JSON that /api/weather returns, plus a
++ * fake "now" in Patan local time, so the live sky can be tested for any
++ * weather at any time without waiting for the real thing.
++ *
++ * No React, no THREE — unit-testable in plain Node.
++ */
++
++import { isNightAt, PATAN } from './sky-model.js'
++
++const PATAN_UTC_OFFSET_H = 5.75 // Nepal Standard Time, UTC+5:45
++
++/** True in dev builds, or when the page URL contains ?sim (e.g. /ar?sim=1). */
++export function isSimulatorEnabled() {
++  try {
++    return !!import.meta.env.DEV || new URLSearchParams(window.location.search).has('sim')
++  } catch {
++    return false // not in a browser / no import.meta.env (e.g. unit tests)
++  }
++}
++
++const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v))
++
++export const PRECIP_TYPES = [
++  { value: 'none', label: 'None' },
++  { value: 'drizzle', label: 'Drizzle' },
++  { value: 'rain', label: 'Rain' },
++  { value: 'showers', label: 'Showers' },
++  { value: 'thunderstorm', label: 'Thunderstorm' },
++  { value: 'snow', label: 'Snow' },
++]
++
++export const SIM_DEFAULTS = Object.freeze({
++  hour: 12,          // local Patan time, 0–24
++  dayOffset: 0,      // days from today (changes the moon phase)
++  cloudLow: 10,      // %
++  cloudMid: 5,       // %
++  cloudHigh: 10,     // %
++  precip: 'none',
++  intensity: 0.5,    // 0–1 strength of the chosen precipitation
++  windKmh: 8,
++  gustKmh: 12,
++  windDir: 270,      // degrees the wind blows FROM (270 = from the west)
++  visibilityKm: 24,
++  humidity: 45,      // %
++})
++
++/** One-tap scenarios. Each is a partial state merged over the defaults. */
++export const SIM_PRESETS = [
++  { id: 'clear', label: 'Clear', state: { cloudLow: 5, cloudMid: 0, cloudHigh: 10, precip: 'none', windKmh: 6, gustKmh: 9, visibilityKm: 24, humidity: 40 } },
++  { id: 'cirrus', label: 'Cirrus', state: { cloudLow: 0, cloudMid: 5, cloudHigh: 85, precip: 'none', windKmh: 10, gustKmh: 14, visibilityKm: 24, humidity: 40 } },
++  { id: 'partly', label: 'Partly cloudy', state: { cloudLow: 35, cloudMid: 50, cloudHigh: 40, precip: 'none', windKmh: 12, gustKmh: 18, visibilityKm: 20, humidity: 55 } },
++  { id: 'overcast', label: 'Overcast', state: { cloudLow: 90, cloudMid: 80, cloudHigh: 70, precip: 'none', windKmh: 10, gustKmh: 15, visibilityKm: 12, humidity: 80 } },
++  { id: 'drizzle', label: 'Drizzle', state: { cloudLow: 100, cloudMid: 80, cloudHigh: 60, precip: 'drizzle', intensity: 0.3, windKmh: 6, gustKmh: 9, visibilityKm: 8, humidity: 90 } },
++  { id: 'rain', label: 'Rain', state: { cloudLow: 100, cloudMid: 85, cloudHigh: 70, precip: 'rain', intensity: 0.5, windKmh: 12, gustKmh: 20, visibilityKm: 6, humidity: 92 } },
++  { id: 'downpour', label: 'Downpour', state: { cloudLow: 100, cloudMid: 100, cloudHigh: 90, precip: 'rain', intensity: 0.95, windKmh: 35, gustKmh: 55, visibilityKm: 3, humidity: 96 } },
++  { id: 'storm', label: 'Storm', state: { cloudLow: 100, cloudMid: 100, cloudHigh: 90, precip: 'thunderstorm', intensity: 0.7, windKmh: 28, gustKmh: 50, visibilityKm: 4, humidity: 95 } },
++  { id: 'snow', label: 'Snow', state: { cloudLow: 100, cloudMid: 90, cloudHigh: 70, precip: 'snow', intensity: 0.5, windKmh: 6, gustKmh: 10, visibilityKm: 3, humidity: 92 } },
++  { id: 'haze', label: 'Haze', state: { cloudLow: 0, cloudMid: 0, cloudHigh: 10, precip: 'none', windKmh: 3, gustKmh: 5, visibilityKm: 2.5, humidity: 70 } },
++]
++
++/** Times of day shortcuts (Patan local hours; approximate for early December). */
++export const SIM_TIMES = [
++  { label: 'Dawn', hour: 6.7 },
++  { label: 'Noon', hour: 12 },
++  { label: 'Golden', hour: 16.4 },
++  { label: 'Sunset', hour: 17.2 },
++  { label: 'Night', hour: 21 },
++]
++
++/**
++ * WMO weather code for a precipitation type and strength, matching the codes
++ * Open-Meteo reports so the sky model reads the simulation exactly like real data.
++ */
++export function weatherCodeFor(precip, intensity) {
++  const i = clamp(intensity, 0, 1)
++  const pick = (a, b, c, t1 = 0.34, t2 = 0.67) => (i < t1 ? a : i < t2 ? b : c)
++  switch (precip) {
++    case 'drizzle': return pick(51, 53, 55)
++    case 'rain': return pick(61, 63, 65)
++    case 'showers': return pick(80, 81, 82)
++    case 'thunderstorm': return pick(95, 96, 99, 0.5, 0.85)
++    case 'snow': return pick(71, 73, 75)
++    default: return 0
++  }
++}
++
++/** Fake "now" in Patan local time: today (in Patan) + dayOffset days, at `hour`. */
++export function simDate(state, realNow = Date.now()) {
++  const patanNow = new Date(realNow + PATAN_UTC_OFFSET_H * 3600e3)
++  const midnightUtc = Date.UTC(
++    patanNow.getUTCFullYear(),
++    patanNow.getUTCMonth(),
++    patanNow.getUTCDate() + (state.dayOffset || 0),
++  )
++  return new Date(midnightUtc + (state.hour || 0) * 3600e3 - PATAN_UTC_OFFSET_H * 3600e3)
++}
++
++/** "6:45 pm"-style label for an hour in 0–24. */
++export function formatHour(hour) {
++  const h = ((Math.round(hour * 60) % 1440) + 1440) % 1440
++  const hh = Math.floor(h / 60)
++  const mm = String(h % 60).padStart(2, '0')
++  const h12 = hh % 12 === 0 ? 12 : hh % 12
++  return `${h12}:${mm} ${hh < 12 ? 'am' : 'pm'}`
++}
++
++/** Name for a moon phase in 0..1 (0 = new, 0.5 = full). */
++export function moonPhaseName(phase) {
++  if (phase < 0.03 || phase >= 0.97) return 'New moon'
++  if (phase < 0.22) return 'Waxing crescent'
++  if (phase < 0.28) return 'First quarter'
++  if (phase < 0.47) return 'Waxing gibbous'
++  if (phase < 0.53) return 'Full moon'
++  if (phase < 0.72) return 'Waning gibbous'
++  if (phase < 0.78) return 'Last quarter'
++  return 'Waning crescent'
++}
++
++/** Current hour (0–24, fractional) in Patan local time. */
++export function patanHourNow(realNow = Date.now()) {
++  return (((realNow / 3600e3 + PATAN_UTC_OFFSET_H) % 24) + 24) % 24
++}
++
++const COMPASS = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW']
++/** Compass label for a bearing in degrees ("270° W"). */
++export function compassLabel(deg) {
++  const d = ((deg % 360) + 360) % 360
++  return `${Math.round(d)}° ${COMPASS[Math.round(d / 22.5) % 16]}`
++}
++
++/**
++ * Slider state → { weather, date, audioToneFactor }.
++ * `weather` has the same field names/units as the /api/weather response.
++ */
++export function buildSim(state, realNow = Date.now()) {
++  const s = { ...SIM_DEFAULTS, ...state }
++  const low = clamp(s.cloudLow, 0, 100) / 100
++  const mid = clamp(s.cloudMid, 0, 100) / 100
++  const high = clamp(s.cloudHigh, 0, 100) / 100
++  const total = 1 - (1 - low) * (1 - mid) * (1 - high)
++
++  const i = clamp(s.intensity, 0, 1)
++  const type = s.precip
++  const raining = type === 'drizzle' || type === 'rain' || type === 'showers' || type === 'thunderstorm'
++  const snowing = type === 'snow'
++  let precipMm = 0
++  if (type === 'drizzle') precipMm = 0.05 + i * 0.8
++  else if (raining) precipMm = 0.1 + i * i * 14
++  const snowfallCm = snowing ? 0.1 + i * 3 : 0
++
++  const wind = clamp(s.windKmh, 0, 120)
++  const date = simDate(s, realNow)
++  const weather = {
++    extended: true,
++    simulated: true,
++    observedAt: date.toISOString(),
++    weatherCode: weatherCodeFor(type, i),
++    temperatureC: snowing ? -1 : 16,
++    humidityPct: clamp(s.humidity, 0, 100),
++    pressureHpa: 1013,
++    cloud: total,
++    cloudLow: low,
++    cloudMid: mid,
++    cloudHigh: high,
++    precipMm: precipMm + (snowing ? snowfallCm * 0.1 : 0),
++    rainMm: raining ? precipMm : 0,
++    showersMm: type === 'showers' ? precipMm : 0,
++    snowfallCm,
++    windKmh: wind,
++    windDirDeg: ((s.windDir % 360) + 360) % 360,
++    gustKmh: Math.max(wind, clamp(s.gustKmh, 0, 160)),
++    visibilityM: clamp(s.visibilityKm, 0.1, 40) * 1000,
++    capeJkg: type === 'thunderstorm' ? 1500 : 0,
++  }
++
++  // Same rule the server uses for the ambience filter: rain 0.6, night 0.7, else 1.
++  const night = isNightAt(date, PATAN.lat, PATAN.lon)
++  const audioToneFactor = raining || snowing ? 0.6 : night ? 0.7 : 1.0
++
++  return { weather, date, audioToneFactor }
++}
+--- /dev/null
++++ b/frontend/src/components/ui/WeatherSimulator.jsx
+@@ -0,0 +1,339 @@
++/**
++ * WeatherSimulator — on-screen test panel for "Live Patan Weather"
++ * -----------------------------------------------------------------
++ * Lets you dial in any sky: pick a one-tap scenario or move the sliders for
++ * clouds (low / mid / high), precipitation type + strength, wind, visibility
++ * and humidity, then scrub the time of day and the date (moon phase), or play
++ * a full day cycle. The values are turned into the same raw weather JSON the
++ * backend returns (see `@/ar/sim-weather`) and handed to the running
++ * controller via `controller.setSimulation(...)`, so the real sky model,
++ * rain, lightning and audio all react exactly as they would to real weather.
++ *
++ * Switch "Simulate" off to go back to the real Patan weather and clock.
++ *
++ * "Keep clouds on" (tour only, on by default while simulating) pauses the FPS
++ * governor, which otherwise switches the cloud layer off on slow devices and
++ * would hide every cloud effect while you test.
++ *
++ * Shown only in dev builds, or when the page URL has `?sim` (e.g. /ar?sim=1).
++ */
++
++import { useEffect, useId, useMemo, useRef, useState } from 'react'
++import { Pause, Play, RotateCcw, SlidersHorizontal, X } from 'lucide-react'
++
++import { moonPosition, sunPosition, PATAN } from '@/ar/sky-model'
++import {
++  PRECIP_TYPES,
++  SIM_DEFAULTS,
++  SIM_PRESETS,
++  SIM_TIMES,
++  buildSim,
++  compassLabel,
++  formatHour,
++  moonPhaseName,
++  patanHourNow,
++  simDate,
++} from '@/ar/sim-weather'
++
++function Slider({ label, value, min, max, step = 1, onChange, format, disabled = false }) {
++  const id = useId()
++  return (
++    <div className={`py-1 ${disabled ? 'opacity-40' : ''}`}>
++      <div className="flex items-baseline justify-between text-[11px] leading-tight">
++        <label htmlFor={id} className="text-[#f5efe6]/80">{label}</label>
++        <span className="tabular-nums text-[#ffd9b0]">{format ? format(value) : value}</span>
++      </div>
++      <input
++        id={id}
++        type="range"
++        min={min}
++        max={max}
++        step={step}
++        value={value}
++        disabled={disabled}
++        onChange={(e) => onChange(Number(e.target.value))}
++        className="w-full h-5 accent-[#c8722e] cursor-pointer disabled:cursor-not-allowed"
++      />
++    </div>
++  )
++}
++
++function Section({ title, children }) {
++  return (
++    <section className="pt-2.5 mt-2.5 border-t border-white/10 first:border-0 first:pt-0 first:mt-0">
++      <h3 className="text-[10px] font-semibold uppercase tracking-wider text-brand-light mb-1">{title}</h3>
++      {children}
++    </section>
++  )
++}
++
++// Screen corner for the button/panel. The tour keeps the bottom corners for the joystick
++// and the pigeon guide, so it uses 'top-right' (just under the exit button).
++const POSITIONS = {
++  'bottom-left': 'bottom-3 left-3 sm:bottom-4 sm:left-4',
++  'bottom-right': 'bottom-3 right-3 sm:bottom-4 sm:right-4',
++  'top-right': 'top-16 right-3 sm:top-[4.5rem] sm:right-4',
++}
++
++const chip =
++  'px-2.5 py-1 rounded-full text-[11px] font-medium border transition-colors cursor-pointer'
++const chipOff = 'bg-white/5 border-white/15 text-[#f5efe6]/85 hover:bg-white/10'
++const chipOn = 'bg-brand/90 border-brand text-white'
++
++export default function WeatherSimulator({ controllerRef, active = true, placement = 'bottom-left', canLockClouds = false }) {
++  const [open, setOpen] = useState(false)
++  const [on, setOn] = useState(false)
++  const [playing, setPlaying] = useState(false)
++  const [lockClouds, setLockClouds] = useState(true)
++  const [state, setState] = useState(() => ({ ...SIM_DEFAULTS, hour: Math.round(patanHourNow() * 4) / 4 }))
++  const wasOn = useRef(false)
++  const selectId = useId()
++
++  const update = (patch) => {
++    setState((s) => ({ ...s, ...patch }))
++    setOn(true) // touching any control starts the simulation
++  }
++
++  // Push the simulation to the running controller (one update per frame at most).
++  useEffect(() => {
++    const ctrl = controllerRef?.current
++    if (!active || !ctrl?.setSimulation) return undefined
++    if (!on && !wasOn.current) return undefined // nothing to turn off
++    const id = requestAnimationFrame(() => {
++      ctrl.setSimulation(on ? buildSim(state) : null)
++      wasOn.current = on
++    })
++    return () => cancelAnimationFrame(id)
++  }, [on, state, active, controllerRef])
++
++  // Keep the cloud layer at full detail while simulating (tour only; AR has no cloud governor).
++  useEffect(() => {
++    const ctrl = controllerRef?.current
++    if (!active || !ctrl?.setPerfLock) return undefined
++    ctrl.setPerfLock(on && lockClouds)
++    return undefined
++  }, [on, lockClouds, active, controllerRef])
++
++  // Leaving live mode / closing the page: hand control back to the real weather
++  // and the normal FPS governor.
++  useEffect(() => {
++    const ref = controllerRef
++    return () => {
++      ref?.current?.setPerfLock?.(false)
++      if (wasOn.current) ref?.current?.setSimulation?.(null)
++      wasOn.current = false
++    }
++  }, [controllerRef])
++
++  // Day-cycle playback: one simulated hour per second.
++  useEffect(() => {
++    if (!playing) return undefined
++    const id = setInterval(() => {
++      setState((s) => ({ ...s, hour: (s.hour + 0.1) % 24 }))
++    }, 100)
++    return () => clearInterval(id)
++  }, [playing])
++
++  const readout = useMemo(() => {
++    const d = simDate(state)
++    const sun = sunPosition(d, PATAN.lat, PATAN.lon)
++    const moon = moonPosition(d, PATAN.lat, PATAN.lon)
++    return {
++      sun: sun.elevationDeg,
++      moon: moon.elevationDeg,
++      moonName: moonPhaseName(moon.phase),
++      moonPct: Math.round(moon.fraction * 100),
++    }
++  }, [state])
++
++  if (!active) return null
++
++  const pos = POSITIONS[placement] || POSITIONS['bottom-left']
++  const panelMaxH = placement === 'top-right' ? 'max-h-[calc(100vh-7rem)]' : 'max-h-[72vh]'
++  const sign = (n) => `${n >= 0 ? '+' : ''}${Math.round(n)}°`
++  const precipOff = state.precip === 'none'
++
++  return (
++    <div
++      className={`fixed ${pos} z-[60] text-[#f5efe6]`}
++      onPointerDown={(e) => e.stopPropagation()}
++    >
++      {!open ? (
++        <button
++          type="button"
++          onClick={() => setOpen(true)}
++          className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold backdrop-blur-md border transition-colors cursor-pointer ${
++            on ? 'bg-brand/90 border-brand text-white' : 'bg-black/55 border-white/15 text-white hover:bg-black/75'
++          }`}
++          aria-label="Open weather simulator"
++        >
++          <SlidersHorizontal size={14} aria-hidden="true" />
++          {on ? 'Simulating' : 'Simulator'}
++        </button>
++      ) : (
++        <div
++          role="dialog"
++          aria-label="Weather simulator"
++          className={`w-[min(92vw,20.5rem)] ${panelMaxH} overflow-y-auto rounded-2xl bg-[#120e0a]/92 border border-brand/35 backdrop-blur-md shadow-2xl p-3.5`}
++        >
++          {/* header */}
++          <div className="flex items-center justify-between gap-2">
++            <h2 className="font-serif text-lg text-brand leading-none">Weather simulator</h2>
++            <button
++              type="button"
++              onClick={() => setOpen(false)}
++              className="p-1 rounded-full hover:bg-white/10 cursor-pointer"
++              aria-label="Close simulator"
++            >
++              <X size={16} />
++            </button>
++          </div>
++
++          <div className="flex items-center justify-between mt-2.5">
++            <span className="text-[11px] text-[#f5efe6]/75">
++              {on ? 'Showing simulated sky' : 'Showing real Patan weather'}
++            </span>
++            <button
++              type="button"
++              role="switch"
++              aria-checked={on}
++              aria-label="Simulate"
++              onClick={() => {
++                setOn((v) => !v)
++                if (on) setPlaying(false)
++              }}
++              className={`relative w-10 h-[22px] rounded-full transition-colors cursor-pointer ${on ? 'bg-brand' : 'bg-white/20'}`}
++            >
++              <span
++                className={`absolute top-[2px] left-[2px] w-[18px] h-[18px] rounded-full bg-white transition-transform ${on ? 'translate-x-[18px]' : ''}`}
++              />
++            </button>
++          </div>
++
++          <p className="mt-1.5 text-[11px] text-[#ffd9b0]/90 tabular-nums">
++            Sun {sign(readout.sun)} · Moon {sign(readout.moon)} · {readout.moonName} {readout.moonPct}%
++          </p>
++
++          {canLockClouds && (
++            <label className="mt-2 flex items-start gap-2 text-[11px] text-[#f5efe6]/85 cursor-pointer">
++              <input
++                type="checkbox"
++                checked={lockClouds}
++                onChange={(e) => setLockClouds(e.target.checked)}
++                className="mt-0.5 accent-[#c8722e]"
++              />
++              <span>
++                Keep clouds on while simulating
++                <span className="block text-[#f5efe6]/55">
++                  Pauses the FPS governor, which otherwise switches clouds off on slow devices. Open with ?hud to see real FPS.
++                </span>
++              </span>
++            </label>
++          )}
++
++          <Section title="Scenario">
++            <div className="flex flex-wrap gap-1.5">
++              {SIM_PRESETS.map((p) => (
++                <button key={p.id} type="button" onClick={() => update({ ...p.state })} className={`${chip} ${chipOff}`}>
++                  {p.label}
++                </button>
++              ))}
++            </div>
++          </Section>
++
++          <Section title="Time of day">
++            <Slider
++              label="Patan local time"
++              value={state.hour}
++              min={0}
++              max={24}
++              step={0.05}
++              format={formatHour}
++              onChange={(v) => update({ hour: v >= 24 ? 23.99 : v })}
++            />
++            <div className="flex flex-wrap items-center gap-1.5 mb-1">
++              {SIM_TIMES.map((t) => (
++                <button key={t.label} type="button" onClick={() => update({ hour: t.hour })} className={`${chip} ${chipOff}`}>
++                  {t.label}
++                </button>
++              ))}
++              <button
++                type="button"
++                onClick={() => {
++                  setPlaying((v) => !v)
++                  setOn(true)
++                }}
++                className={`${chip} inline-flex items-center gap-1 ${playing ? chipOn : chipOff}`}
++                aria-pressed={playing}
++              >
++                {playing ? <Pause size={11} /> : <Play size={11} />}
++                Day cycle
++              </button>
++            </div>
++            <Slider
++              label="Date (changes the moon)"
++              value={state.dayOffset}
++              min={-15}
++              max={15}
++              step={1}
++              format={(v) => (v === 0 ? 'Today' : `${v > 0 ? '+' : ''}${v} d`)}
++              onChange={(v) => update({ dayOffset: v })}
++            />
++          </Section>
++
++          <Section title="Clouds">
++            <Slider label="Low (puffy / stratus)" value={state.cloudLow} min={0} max={100} format={(v) => `${v}%`} onChange={(v) => update({ cloudLow: v })} />
++            <Slider label="Mid" value={state.cloudMid} min={0} max={100} format={(v) => `${v}%`} onChange={(v) => update({ cloudMid: v })} />
++            <Slider label="High (cirrus streaks)" value={state.cloudHigh} min={0} max={100} format={(v) => `${v}%`} onChange={(v) => update({ cloudHigh: v })} />
++          </Section>
++
++          <Section title="Precipitation">
++            <label htmlFor={selectId} className="sr-only">Precipitation type</label>
++            <select
++              id={selectId}
++              value={state.precip}
++              onChange={(e) => update({ precip: e.target.value })}
++              className="w-full mb-1 px-2.5 py-1.5 rounded-lg text-xs bg-white/8 border border-white/15 text-[#f5efe6] cursor-pointer"
++            >
++              {PRECIP_TYPES.map((t) => (
++                <option key={t.value} value={t.value} className="bg-[#120e0a]">{t.label}</option>
++              ))}
++            </select>
++            <Slider
++              label="Strength"
++              value={state.intensity}
++              min={0}
++              max={1}
++              step={0.01}
++              disabled={precipOff}
++              format={(v) => (v < 0.34 ? 'Light' : v < 0.67 ? 'Moderate' : 'Heavy')}
++              onChange={(v) => update({ intensity: v })}
++            />
++          </Section>
++
++          <Section title="Wind (blowing from)">
++            <Slider label="Speed" value={state.windKmh} min={0} max={60} format={(v) => `${v} km/h`} onChange={(v) => update({ windKmh: v })} />
++            <Slider label="Gusts" value={state.gustKmh} min={0} max={90} format={(v) => `${v} km/h`} onChange={(v) => update({ gustKmh: v })} />
++            <Slider label="Direction" value={state.windDir} min={0} max={359} format={compassLabel} onChange={(v) => update({ windDir: v })} />
++          </Section>
++
++          <Section title="Air">
++            <Slider label="Visibility" value={state.visibilityKm} min={0.3} max={24} step={0.1} format={(v) => `${v.toFixed(1)} km`} onChange={(v) => update({ visibilityKm: v })} />
++            <Slider label="Humidity" value={state.humidity} min={0} max={100} format={(v) => `${v}%`} onChange={(v) => update({ humidity: v })} />
++          </Section>
++
++          <button
++            type="button"
++            onClick={() => {
++              setPlaying(false)
++              setState({ ...SIM_DEFAULTS, hour: Math.round(patanHourNow() * 4) / 4 })
++            }}
++            className="mt-3 inline-flex items-center gap-1.5 text-[11px] text-[#f5efe6]/80 hover:text-white cursor-pointer"
++          >
++            <RotateCcw size={12} /> Reset sliders
++          </button>
++        </div>
++      )}
++    </div>
++  )
++}
+--- a/frontend/src/ar/ar-controller.js
++++ b/frontend/src/ar/ar-controller.js
+@@ -11,8 +11,14 @@
+ import { CameraLightEstimator } from '@/ar/light-estimator'
+ import { SpatialAudio } from '@/ar/spatial-audio'
+ import { weatherApi } from '@/services/api'
++import {
++  buildLivePreset, describeWeather, isNightAt, tweenPreset, applyPrecipUniforms, snapshotRain,
++  DEFAULT_CLOUD_DRIFT, DEFAULT_CIRRUS_DRIFT, PATAN,
++} from '@/ar/sky-model'
+ import { EvalTelemetry } from '@/utils/eval-telemetry'
+ 
++const LIVE_TICK_MS = 60 * 1000 // how often the live sky re-reads the clock
++
+ export class ARController {
+   constructor(container, config, initialWeather = null, onProgress = null) {
+     this.container = container
+@@ -31,10 +37,19 @@
+     this._refDistance = 0
+     this._smZoom = 1
+ 
++    this._weather = null        // full /api/weather payload (raw live-sky inputs)
++    this._lastWeatherAt = 0
++    this._live = null           // metadata of the last live sky (rain/thunder flags…)
++    this._livePreset = null     // the preset currently on screen in realtime mode
++    this._cancelTween = null
++    this._sim = null            // weather-simulator override { weather, date } (null = real weather & clock)
++
+     if (initialWeather) {
++      this._weather = initialWeather
++      this._lastWeatherAt = Date.now()
+       this._weatherIsDay = initialWeather.isDay
+       this._weatherCloud = initialWeather.cloud
+-      this._weatherPrecip = !!initialWeather.precip
++      this._weatherPrecip = describeWeather(initialWeather).precipVisible
+     }
+   }
+ 
+@@ -333,6 +348,10 @@
+         moonColor: { value: new THREE.Color('#f6e4bd') },
+         moonRadius: { value: 0.11 },
+         moonGlow: { value: 0.35 },
++        moonPhase: { value: 0.0 }, // signed phase angle: 0 = full, ±π/2 = quarter, ±π = new; + = waxing
++        cloudDrift: { value: new THREE.Vector3() },  // accumulated main-deck drift (advanced per frame from wind)
++        cirrus: { value: 0.0 },                      // 0..1 coverage of the high cirrus layer
++        cirrusDrift: { value: new THREE.Vector3() },
+       },
+       vertexShader: `varying vec3 vP;
+         void main(){ vP = position;
+@@ -343,7 +362,8 @@
+         uniform float coverage, cloudScale, cloudBase, cloudTop, cloudSharp, cloudShadow, sunBrightness;
+         uniform float horizonFadeStart, horizonFadeEnd;
+         uniform float stars, starDensity, flash, time;
+-        uniform float moon, moonRadius, moonGlow;
++        uniform float moon, moonRadius, moonGlow, moonPhase, cirrus;
++        uniform vec3 cloudDrift, cirrusDrift;
+         uniform vec3 moonDir, moonColor;
+         uniform int uOctaves;
+         uniform float uClouds;
+@@ -355,6 +375,9 @@
+                      mix(hash(i+vec2(0,1)), hash(i+vec2(1,1)), f.x), f.y); }
+         float fbm(vec2 p){ float v=0.0, a=0.5;
+           for(int i=0;i<FBM_MAX_OCTAVES;i++){ if(i>=uOctaves) break; v += a*noise(p); p*=2.02; a*=0.5; } return v; }
++        // Cheap 2D noise for the cirrus layer: at most 3 octaves (and fewer when the quality governor has softened the sky).
++        float fbmL(vec2 p){ float v=0.0, a=0.5;
++          for(int i=0;i<3;i++){ if(i>=uOctaves) break; v += a*noise(p); p*=2.02; a*=0.5; } return v; }
+         float hash3D(vec3 p) {
+           p = fract(p * vec3(443.897, 441.423, 437.195));
+           p += dot(p, p.yxz + 19.19);
+@@ -414,16 +437,34 @@
+               float shade = mix(0.7, 1.08, maria) * mix(0.9, 1.02, craters);
+               float limb = sqrt(max(1.0 - rr * rr, 0.0));
+               vec3 surf = moonColor * shade * mix(0.5, 1.0, limb);
+-              col = mix(col, surf, disc * moon);
++              // Phase: light the half of the disc that faces the sun. +x here is the
++              // viewer's left, so a waxing moon (phase > 0) is lit on the right.
++              vec3 mn = vec3(muv, sqrt(max(1.0 - rr * rr, 0.0)));
++              vec3 ml = vec3(-sin(moonPhase), 0.0, cos(moonPhase));
++              float lit = smoothstep(-0.03, 0.06, dot(mn, ml));
++              col = mix(col, col * 0.55, disc * moon * (1.0 - lit) * 0.5); // faint earthshine
++              col = mix(col, surf, disc * moon * lit);
+             }
+           }
+ 
++          // Thin high cloud: a cheap second layer of wind-stretched streaks that drifts
++          // faster than the main deck. Skipped when the quality governor turns clouds off.
++          if (cirrus > 0.01 && uClouds > 0.5) {
++            vec2 cp = dir.xz / (max(dir.y, 0.0) + 0.3) * 1.6 + cirrusDrift.xz;
++            float cwarp = fbmL(cp * 0.6 + 3.1);
++            float streak = fbmL(vec2(cp.x * 0.55, cp.y * 2.4) + vec2(cwarp * 1.4, cwarp * 0.6));
++            float cth = 1.0 - cirrus * 0.8;
++            float cirrusA = smoothstep(cth, cth + 0.28, streak) * smoothstep(0.02, 0.30, dir.y) * 0.75;
++            float csd = max(dot(dir, normalize(lightDir)), 0.0);
++            vec3 cirrusCol = mix(cloudShadowCol, cloudCol, 0.8) + lightCol * pow(csd, 8.0) * 0.30 * sunBrightness;
++            col = mix(col, cirrusCol, cirrusA);
++          }
+           float finalAlpha = 0.0;
+           vec3 cloudShade = vec3(0.0);
+           if (uClouds > 0.5) {
+             float dirYClamped = clamp(dir.y, -0.05, 1.0);
+             vec3 pCloud = vec3(dir.x, dirYClamped * 0.45, dir.z) * cloudScale * 2.5;
+-            vec3 drift3D = vec3(time * 0.003, time * 0.001, time * 0.002);
++            vec3 drift3D = cloudDrift;
+             float warp = fbm3D(pCloud * 0.45 + drift3D);
+             float baseMass = fbm3D(pCloud * 0.95 + warp * 0.65 + drift3D);
+             float detailPuff = fbm3D(pCloud * 2.4 + warp * 0.85 + drift3D * 1.3);
+@@ -532,14 +573,22 @@
+         fallH: { value: fallH },
+         dropLen: { value: dropLen },
+         fallSpeed: { value: fallH * 2.0 * rc.speed },
++        wind: { value: new THREE.Vector2() },
++        uSnow: { value: 0.0 },
+       },
+       vertexShader: `
+         attribute float vtop; attribute float speed; attribute float seed;
+-        uniform float time, fallH, dropLen, fallSpeed;
++        uniform float time, fallH, dropLen, fallSpeed, uSnow;
++        uniform vec2 wind; // horizontal lean per unit of fall (downwind slant)
+         void main(){
+           float phase = seed * fallH + time * fallSpeed * speed;
+           float y = fallH - mod(phase, fallH) + vtop * dropLen;
+-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position.x, y, position.z, 1.0);
++          float fall = fallH - y;
++          // Drops lean downwind; snow flakes also meander as they sink.
++          vec2 off = wind * fall;
++          float sway = uSnow * fallH * 0.012;
++          off += vec2(sin(phase * 0.9 + seed * 40.0), cos(phase * 0.7 + seed * 23.0)) * sway;
++          gl_Position = projectionMatrix * modelViewMatrix * vec4(position.x + off.x, y, position.z + off.y, 1.0);
+         }`,
+       fragmentShader: `
+         uniform vec3 color; uniform float opacity;
+@@ -548,6 +597,7 @@
+     const rain = new THREE.LineSegments(rainGeo, rainMat)
+     rain.frustumCulled = false
+     this._rain = rain
++    this._rainBase = snapshotRain(rain, rc.color)
+     rain.visible = this._rainWanted()
+     mount.add(rain)
+ 
+@@ -573,6 +623,7 @@
+   setEnvironmentMode(mode) {
+     if (!mode) return
+     this.config.environment.mode = mode
++    if (this._cancelTween) { this._cancelTween(); this._cancelTween = null }
+ 
+     const envOn = this._envVisible()
+     if (this._sky) this._sky.visible = envOn
+@@ -592,15 +643,15 @@
+       return
+     }
+ 
+-    this._applyEnvStyle(this._resolveEnvPreset())
++    const preset = this._resolveEnvPreset()
++    this._applyEnvStyle(preset)
++    this._livePreset = mode === 'realtime' ? preset : null
++    if (this._rain) this._rain.visible = this._rainWanted()
+ 
+     if (mode === 'realtime') {
+       this._refreshWeather()
+       if (!this._weatherTimer) {
+-        this._weatherTimer = setInterval(
+-          () => this._refreshWeather(),
+-          this.config.weather?.refreshMs || 10 * 60 * 1000,
+-        )
++        this._weatherTimer = setInterval(() => this._liveTick(), LIVE_TICK_MS)
+       }
+     } else if (this._weatherTimer) {
+       clearInterval(this._weatherTimer)
+@@ -612,19 +663,27 @@
+     if (!this._envVisible()) return false
+     const m = this.config.environment.mode
+     if (m === 'day-rain' || m === 'night-rain' || m === 'dawn-rain') return true
+-    if (m === 'realtime') return !!this._weatherPrecip
++    if (m === 'realtime') return describeWeather(this._liveWeather()).precipVisible
+     return false
+   }
+ 
++  /** Weather the live sky should show: the simulator's, if one is running, else the real feed. */
++  _liveWeather() { return this._sim ? this._sim.weather : this._weather }
++
++  /** Clock the live sky should use: the simulator's fixed time, else now. */
++  _liveDate() { return (this._sim && this._sim.date) || new Date() }
++
+   _isNightNow() {
+     const m = this.config.environment.mode
+     if (m === 'night' || m === 'night-rain') return true
+     if (m === 'none' || m === 'day' || m === 'day-rain' || m === 'dawn' || m === 'dawn-rain') return false
+-    if (this._weatherIsDay != null) return !this._weatherIsDay
+-    const h = new Date().getHours()
+-    return !(h >= 6 && h < 18)
++    // realtime: night is when the sun is actually below the horizon at Patan.
++    return isNightAt(this._liveDate(), this._lat(), this._lon())
+   }
+ 
++  _lat() { return this.config.weather?.latitude ?? PATAN.lat }
++  _lon() { return this.config.weather?.longitude ?? PATAN.lon }
++
+   _resolveEnvPreset() {
+     const e = this.config.environment
+     if (e.mode === 'none') return e.day
+@@ -632,14 +691,62 @@
+     if (e.mode === 'dawn' || e.mode === 'dawn-rain') return e.dawn
+     if (e.mode === 'day' || e.mode === 'day-rain') return e.day
+ 
+-    let isDay = this._weatherIsDay
+-    if (isDay == null) {
+-      const h = new Date().getHours()
+-      isDay = h >= 6 && h < 18
+-    }
+-    const base = isDay ? e.day : e.night
+-    const cloud = this._weatherCloud != null ? this._weatherCloud : base.cloudCoverage
+-    return { ...base, cloudCoverage: cloud }
++    // realtime: a continuous sky from the real sun/moon position and live weather.
++    const live = buildLivePreset({
++      weather: this._liveWeather(),
++      date: this._liveDate(),
++      presets: { day: e.day, dawn: e.dawn, night: e.night },
++      lat: this._lat(),
++      lon: this._lon(),
++    })
++    this._live = live.live
++    return live
++  }
++
++  /**
++   * Re-resolve the realtime sky and ease to it (so the sun creeps and weather
++   * changes fade in rather than snapping). Also refreshes rain visibility.
++   */
++  _applyLiveLook(animate = true, ms = 4000) {
++    if (this.config.environment.mode !== 'realtime' || !this._envVisible()) return
++    const target = this._resolveEnvPreset()
++    if (this._rain) this._rain.visible = this._rainWanted()
++    if (this._cancelTween) { this._cancelTween(); this._cancelTween = null }
++    const from = this._livePreset
++    if (!animate || !from) {
++      this._applyEnvStyle(target)
++      this._livePreset = target
++      return
++    }
++    this._cancelTween = tweenPreset(from, target, ms, (p) => {
++      this._livePreset = p
++      this._applyEnvStyle(p)
++    })
++  }
++
++  /**
++   * Weather simulator hook. `sim` = { weather, date, audioToneFactor } shows that
++   * weather at that Patan time instead of the real feed; `null` returns to live.
++   * Only affects 'Live Patan Weather' mode.
++   */
++  setSimulation(sim) {
++    this._sim = sim ? { weather: sim.weather, date: sim.date || null } : null
++    if (this.config.environment.mode !== 'realtime') return
++    if (sim) {
++      if (this.audio && sim.audioToneFactor != null) this.audio.setToneFactor(sim.audioToneFactor)
++      this._applyLiveLook(true, 350) // short ease so dragging a slider feels immediate
++    } else {
++      this._lastWeatherAt = 0 // back to the real feed: refresh right away
++      this._refreshWeather()
++    }
++  }
++
++  /** Once a minute: move the sun/moon; fetch fresh weather when it is due. */
++  _liveTick() {
++    if (this._stopped || this.config.environment.mode !== 'realtime') return
++    const every = this.config.weather?.refreshMs || 10 * 60 * 1000
++    if (!this._sim && Date.now() - this._lastWeatherAt >= every) this._refreshWeather()
++    else this._applyLiveLook(true)
+   }
+ 
+   _applyEnvStyle(p) {
+@@ -666,6 +773,10 @@
+       if (p.moonColor) u.moonColor.value.set(p.moonColor)
+       if (p.moonRadius != null) u.moonRadius.value = p.moonRadius
+       if (p.moonGlow != null) u.moonGlow.value = p.moonGlow
++      u.moonPhase.value = p.moonPhase ?? 0.0
++      u.cirrus.value = p.cirrusCoverage ?? 0.0
++      this._cloudVel = p.cloudDriftVel || DEFAULT_CLOUD_DRIFT
++      this._cirrusVel = p.cirrusDriftVel || DEFAULT_CIRRUS_DRIFT
+       u.lightDir.value.set(p.lightDir[0], p.lightDir[1], p.lightDir[2]).normalize()
+     }
+     if (this._ground) {
+@@ -673,7 +784,10 @@
+       g.stone.value.set(p.groundColor)
+       g.grout.value.set(p.groundGrout)
+       g.horizon.value.set(p.skyHorizon)
++      g.hazeStart.value = p.groundHazeStart ?? 0.9
++      g.hazeEnd.value = p.groundHazeEnd ?? 0.99
+     }
++    applyPrecipUniforms(this._rain, this._rainBase, p)
+     if (this.ambient) {
+       this.ambient.intensity = p.ambientIntensity
+       this.ambient.color.set(p.ambientColor)
+@@ -681,7 +795,10 @@
+     if (this.sun) {
+       this.sun.intensity = p.lightIntensity
+       this.sun.color.set(p.lightColor)
+-      this.sun.position.set(p.lightDir[0], p.lightDir[1], p.lightDir[2])
++      // Live skies separate the visible sun/moon (lightDir) from the direction the
++      // temple is lit from (sceneLightDir: sun by day, moon or overhead fill by night).
++      const ld = p.sceneLightDir || p.lightDir
++      this.sun.position.set(ld[0], ld[1], ld[2])
+     }
+     if (this.renderer && p.exposure != null) {
+       this._baseExposure = p.exposure
+@@ -716,10 +833,7 @@
+ 
+     if (this.config.environment.mode === 'realtime') {
+       this._refreshWeather()
+-      this._weatherTimer = setInterval(
+-        () => this._refreshWeather(),
+-        this.config.weather?.refreshMs || 10 * 60 * 1000,
+-      )
++      this._weatherTimer = setInterval(() => this._liveTick(), LIVE_TICK_MS)
+     }
+ 
+     this.renderer.setAnimationLoop(() => this._tick())
+@@ -730,6 +844,7 @@
+     this._stopped = true
+ 
+     if (this.renderer) this.renderer.setAnimationLoop(null)
++    if (this._cancelTween) { this._cancelTween(); this._cancelTween = null }
+     if (this._weatherTimer) {
+       clearInterval(this._weatherTimer)
+       this._weatherTimer = null
+@@ -858,7 +973,16 @@
+       }
+     }
+ 
+-    if (this._sky) this._sky.material.uniforms.time.value = now
++    if (this._sky) {
++      const su = this._sky.material.uniforms
++      su.time.value = now
++      // Advance cloud drift from the wind-derived velocities (eased by the preset tween).
++      const k = Math.min(dt, 0.25)
++      const cv = this._cloudVel || DEFAULT_CLOUD_DRIFT
++      const hv = this._cirrusVel || DEFAULT_CIRRUS_DRIFT
++      su.cloudDrift.value.x += cv[0] * k; su.cloudDrift.value.y += cv[1] * k; su.cloudDrift.value.z += cv[2] * k
++      su.cirrusDrift.value.x += hv[0] * k; su.cirrusDrift.value.y += hv[1] * k; su.cirrusDrift.value.z += hv[2] * k
++    }
+     if (this._rainMat) this._rainMat.uniforms.time.value = now
+ 
+     const aCfg = this.config.audio
+@@ -871,9 +995,9 @@
+     const rainCfg = this.config.environment.rain
+     const stormActive = this._rain?.visible && this.templeGroup.visible
+ 
+-    if (stormActive && rainCfg?.lightning) {
++    if (stormActive && rainCfg?.lightning && this._lightningAllowed()) {
+       const iv = rainCfg.strikeInterval
+-      const nextGap = () => iv[0] + Math.random() * (iv[1] - iv[0])
++      const nextGap = () => (iv[0] + Math.random() * (iv[1] - iv[0])) * this._strikeScale()
+       if (this._nextStrike == null) this._nextStrike = now + nextGap()
+       if (now >= this._nextStrike) {
+         this._flash = 1.0
+@@ -903,7 +1027,7 @@
+ 
+     if (stormActive) {
+       this.audio.startRain()
+-      this.audio.setRainVolume(stormGain)
++      this.audio.setRainVolume(stormGain * this._rainAudioScale())
+     } else {
+       this.audio.stopRain()
+       this.audio.stopThunder()
+@@ -944,17 +1068,37 @@
+     }
+   }
+ 
++  /** Fixed modes keep their old behaviour; in realtime only a real thunderstorm flashes. */
++  /** Realtime: heavier storms flash more often. Fixed modes keep the configured rate. */
++  _strikeScale() {
++    return this.config.environment.mode === 'realtime' ? (this._live?.strikeScale ?? 1) : 1
++  }
++
++  /** Realtime: rain audio follows intensity (drizzle is quiet, snow nearly silent). */
++  _rainAudioScale() {
++    return this.config.environment.mode === 'realtime' ? (this._live?.rainAudioScale ?? 1) : 1
++  }
++
++  _lightningAllowed() {
++    return this.config.environment.mode !== 'realtime' || !!this._live?.thunder
++  }
++
+   async _refreshWeather() {
++    const every = this.config.weather?.refreshMs || 10 * 60 * 1000
+     try {
+       const env = await weatherApi.get()
++      this._weather = env
++      this._lastWeatherAt = Date.now()
+       this._weatherIsDay = env.isDay
+       this._weatherCloud = env.cloud
+-      this._weatherPrecip = !!env.precip
+-      this.audio.setToneFactor(env.audioToneFactor)
+-      if (this.config.environment.mode === 'realtime') {
+-        this._applyEnvStyle(this._resolveEnvPreset())
+-        if (this._rain) this._rain.visible = this._rainWanted()
+-      }
+-    } catch {}
++      this._weatherPrecip = describeWeather(env).precipVisible
++      if (!this._sim) this.audio.setToneFactor(env.audioToneFactor)
++    } catch (err) {
++      // Keep the last good weather; retry in ~2 min rather than waiting a full cycle.
++      this._lastWeatherAt = Date.now() - every + 2 * 60 * 1000
++      console.warn('[weather] refresh failed:', err?.message || err)
++    }
++    // Always re-apply: the sun has moved even if the weather fetch failed.
++    this._applyLiveLook(true)
+   }
+ }
+--- a/frontend/src/tour/tour-environment.js
++++ b/frontend/src/tour/tour-environment.js
+@@ -30,7 +30,11 @@
+ 
+ import { loadTourDependencies } from '@/ar/deps';
+ import { CONFIG, TOUR_CONFIG } from './runtime-config.js';
+-import { computePatanSkyEphemeris } from './ephemeris.js';
++// Pure sky maths (no THREE, no AR-controller coupling): real sun/moon + live weather → sky.
++import {
++  buildLivePreset, describeWeather, isNightAt, tweenPreset, applyPrecipUniforms, snapshotRain,
++  DEFAULT_CLOUD_DRIFT, DEFAULT_CIRRUS_DRIFT, PATAN,
++} from '@/ar/sky-model';
+ import { assetUrl } from '@/utils/assetUrl';
+ 
+ const { THREE } = await loadTourDependencies();
+@@ -73,6 +77,12 @@
+     this._weatherIsDay = null;
+     this._weatherCloud = null;
+     this._weatherPrecip = false;
++    this._weather = null;       // full /api/weather payload (raw live-sky inputs)
++    this._live = null;          // metadata of the last live sky (rain/thunder flags…)
++    this._livePreset = null;    // preset currently on screen in realtime mode
++    this._cancelTween = null;
++    this._sim = null;           // weather-simulator override { weather, date } (null = real weather & clock)
++    this.onLook = null;         // optional (preset) => void, called after every applyStyle
+     // Audio state guards so update() doesn't re-invoke Web Audio 60×/sec
+     this._audioRainOn = false;
+     this._audioNightOn = false;
+@@ -120,33 +130,88 @@
+     if (m === 'night' || m === 'night-rain') return e.night;
+     if (m === 'dawn' || m === 'dawn-rain') return e.dawn;
+     if (m === 'day' || m === 'day-rain') return e.day;
+-    // realtime: drive sky phase & sun/moon directions from true astronomical ephemeris at Patan!
+-    const ephem = computePatanSkyEphemeris(new Date());
+-    const phase = this._weatherIsDay === false ? 'night' : ephem.phase;
+-    const base = e[phase] || e.day;
+-    const cloud = this._weatherCloud != null ? this._weatherCloud : base.cloudCoverage;
+-    return Object.assign({}, base, {
+-      cloudCoverage: cloud,
+-      lightDir: ephem.sunDir,
+-      moonDir: ephem.moonDir,
++    // realtime: continuous sky from the real sun/moon position and live weather.
++    const live = buildLivePreset({
++      weather: this._liveWeather(),
++      date: this._liveDate(),
++      presets: { day: e.day, dawn: e.dawn, night: e.night },
++      lat: this._lat(),
++      lon: this._lon(),
+     });
++    this._live = live.live;
++    return live;
++  }
++
++  _lat() { return (CONFIG.weather && CONFIG.weather.latitude != null) ? CONFIG.weather.latitude : PATAN.lat; }
++  _lon() { return (CONFIG.weather && CONFIG.weather.longitude != null) ? CONFIG.weather.longitude : PATAN.lon; }
++
++  /** Realtime: heavier storms flash more often. Fixed modes keep the configured rate. */
++  _strikeScale() {
++    return this._mode() === 'realtime' ? ((this._live && this._live.strikeScale) || 1) : 1;
++  }
++
++  /** Realtime: rain audio follows intensity (drizzle is quiet, snow nearly silent). */
++  _rainAudioScale() {
++    return this._mode() === 'realtime' ? ((this._live && this._live.rainAudioScale) || 1) : 1;
++  }
++
++  /** Realtime only: in a real thunderstorm lightning flashes; plain rain just rains. */
++  _lightningAllowed() {
++    return this._mode() !== 'realtime' || !!(this._live && this._live.thunder);
++  }
++
++  /**
++   * Re-resolve the realtime sky and ease to it, so the sun creeps and weather
++   * changes fade in instead of snapping. No-op outside realtime mode.
++   */
++  applyLive(animate = true, ms = 4000) {
++    if (this._mode() !== 'realtime' || !this.envVisible()) return;
++    const target = this.resolvePreset();
++    if (this.rain) this.rain.visible = this.rainWanted();
++    if (this._cancelTween) { this._cancelTween(); this._cancelTween = null; }
++    const from = this._livePreset;
++    if (!animate || !from) {
++      this.applyStyle(target);
++      this._livePreset = target;
++      return;
++    }
++    this._cancelTween = tweenPreset(from, target, ms, (p) => {
++      this._livePreset = p;
++      this.applyStyle(p);
++    });
++  }
++
++  /** Weather simulator: show `sim` = { weather, date } instead of the real feed; null returns to live. */
++  setSimulation(sim) {
++    this._sim = sim ? { weather: sim.weather, date: sim.date || null } : null;
++    if (this._mode() === 'realtime') this.applyLive(true, 350); // short ease so sliders feel immediate
++  }
++
++  /** Stop any in-flight transition (leaving realtime mode, or disposing). */
++  cancelLive() {
++    if (this._cancelTween) { this._cancelTween(); this._cancelTween = null; }
++    this._livePreset = null;
+   }
+ 
+   rainWanted() {
+     if (!this.envVisible()) return false;
+     const m = this._mode();
+     if (m === 'day-rain' || m === 'night-rain' || m === 'dawn-rain') return true;
+-    if (m === 'realtime') return !!this._weatherPrecip;
++    if (m === 'realtime') return describeWeather(this._liveWeather()).precipVisible;
+     return false;
+   }
+ 
++  /** Weather the live sky should show: the simulator's, if one is running, else the real feed. */
++  _liveWeather() { return this._sim ? this._sim.weather : this._weather; }
++
++  /** Clock the live sky should use: the simulator's fixed time, else now. */
++  _liveDate() { return (this._sim && this._sim.date) || new Date(); }
++
+   isNight() {
+     const m = this._mode();
+     if (m === 'night' || m === 'night-rain') return true;
+     if (m === 'none' || m === 'day' || m === 'day-rain' || m === 'dawn' || m === 'dawn-rain') return false;
+-    if (this._weatherIsDay != null) return !this._weatherIsDay;
+-    const h = new Date().getHours();
+-    return !(h >= 6 && h < 18);
++    return isNightAt(this._liveDate(), this._lat(), this._lon());
+   }
+ 
+   /* -------------------------------------------------------------------- build */
+@@ -201,6 +266,10 @@
+         moonColor: { value: new THREE.Color('#f6e4bd') },
+         moonRadius: { value: 0.11 },
+         moonGlow: { value: 0.35 },
++        moonPhase: { value: 0.0 }, // signed phase angle: 0 = full, ±π/2 = quarter, ±π = new; + = waxing
++        cloudDrift: { value: new THREE.Vector3() },  // accumulated main-deck drift (advanced per frame from wind)
++        cirrus: { value: 0.0 },                      // 0..1 coverage of the high cirrus layer
++        cirrusDrift: { value: new THREE.Vector3() },
+       },
+       vertexShader: `varying vec3 vP;
+         void main(){ vP = position;
+@@ -212,7 +281,8 @@
+         uniform float uSunSize;
+         uniform float horizonFadeStart, horizonFadeEnd;
+         uniform float stars, starDensity, flash, time;
+-        uniform float moon, moonRadius, moonGlow;
++        uniform float moon, moonRadius, moonGlow, moonPhase, cirrus;
++        uniform vec3 cloudDrift, cirrusDrift;
+         uniform vec3 moonDir, moonColor;
+         uniform int uOctaves;
+         uniform float uClouds;
+@@ -237,6 +307,12 @@
+           }
+           return v;
+         }
++        // Cheap 2D noise for the cirrus layer: at most 3 octaves (and fewer when the quality governor has softened the sky).
++        float fbmL(vec2 p){
++          float v = 0.0, a = 0.5;
++          for (int i = 0; i < 3; i++) { if (i >= uOctaves) break; v += a * noise(p); p *= 2.02; a *= 0.5; }
++          return v;
++        }
+         float hash3D(vec3 p) {
+           p = fract(p * vec3(443.897, 441.423, 437.195));
+           p += dot(p, p.yxz + 19.19);
+@@ -298,17 +374,38 @@
+                 float shade = mix(0.7, 1.08, maria) * mix(0.9, 1.02, craters);
+                 float limb = sqrt(max(1.0 - rr * rr, 0.0));
+                 vec3 surf = moonColor * shade * mix(0.5, 1.0, limb);
+-                col = mix(col, surf, disc * moon);
++                // Phase: light the half of the disc that faces the sun. +x here is the
++                // viewer's left, so a waxing moon (phase > 0) is lit on the right.
++                vec3 mn = vec3(muv, sqrt(max(1.0 - rr * rr, 0.0)));
++                vec3 ml = vec3(-sin(moonPhase), 0.0, cos(moonPhase));
++                float lit = smoothstep(-0.03, 0.06, dot(mn, ml));
++                col = mix(col, col * 0.55, disc * moon * (1.0 - lit) * 0.5); // faint earthshine
++                col = mix(col, surf, disc * moon * lit);
+               }
+             }
+           }
+ 
++          // Thin high cloud: a cheap second layer of wind-stretched streaks that drifts
++          // faster than the main deck. Skipped when the quality governor turns clouds off.
++          if (cirrus > 0.01 && uClouds > 0.5 && dir.y > 0.02) {
++            vec2 cp = dir.xz / (max(dir.y, 0.0) + 0.3) * 1.6 + cirrusDrift.xz;
++            float cwarp = fbmL(cp * 0.6 + 3.1);
++            float streak = fbmL(vec2(cp.x * 0.55, cp.y * 2.4) + vec2(cwarp * 1.4, cwarp * 0.6));
++            float cth = 1.0 - cirrus * 0.8;
++            float cirrusA = smoothstep(cth, cth + 0.28, streak) * smoothstep(0.02, 0.30, dir.y) * 0.75;
++            float csd = max(dot(dir, normalize(lightDir)), 0.0);
++            vec3 cirrusCol = mix(cloudShadowCol, cloudCol, 0.8) + lightCol * pow(csd, 8.0) * 0.30 * sunBrightness;
++            col = mix(col, cirrusCol, cirrusA);
++          }
++
+           float finalAlpha = 0.0;
+           vec3 cloudShade = vec3(0.0);
+           // Fast dome-projected 2D fbm clouds (~6x fewer hash ops than triple 3D fbm)
+           if (uClouds > 0.5 && dir.y > 0.005) {
+             vec2 domeUV = (dir.xz / (dir.y + 0.32)) * cloudScale * 1.15;
+-            vec2 drift = vec2(time * 0.006, time * 0.004);
++            // Wind-driven drift: cloudDrift is advanced each frame from the live wind. The x2
++            // reproduces the original fixed drift of (0.006, 0.004)/s at the default rate.
++            vec2 drift = cloudDrift.xz * 2.0;
+             float warp = noise(domeUV * 0.65 + drift) * 0.65 + noise(domeUV * 1.35 - drift * 0.7) * 0.35;
+             float density = fbm(domeUV + vec2(warp * 0.75, -warp * 0.55) + drift);
+             float threshold = 1.0 - coverage;
+@@ -449,16 +546,22 @@
+         fallH: { value: fallH },
+         dropLen: { value: dropLen },
+         fallSpeed: { value: fallH * 2.0 * rc.speed },
++        wind: { value: new THREE.Vector2() },
++        uSnow: { value: 0.0 },
+       },
+       vertexShader: `
+         attribute float vtop; attribute float speed; attribute float seed;
+-        uniform float time, fallH, dropLen, fallSpeed;
++        uniform float time, fallH, dropLen, fallSpeed, uSnow;
++        uniform vec2 wind; // horizontal lean per unit of fall (downwind slant)
+         void main(){
+           float phase = seed * fallH + time * fallSpeed * speed;
+-          float y = fallH - mod(phase, fallH);
+-          y += vtop * dropLen;
+-          vec3 p = vec3(position.x, y, position.z);
+-          gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
++          float y = fallH - mod(phase, fallH) + vtop * dropLen;
++          float fall = fallH - y;
++          // Drops lean downwind; snow flakes also meander as they sink.
++          vec2 off = wind * fall;
++          float sway = uSnow * fallH * 0.012;
++          off += vec2(sin(phase * 0.9 + seed * 40.0), cos(phase * 0.7 + seed * 23.0)) * sway;
++          gl_Position = projectionMatrix * modelViewMatrix * vec4(position.x + off.x, y, position.z + off.y, 1.0);
+         }`,
+       fragmentShader: `
+         uniform vec3 color; uniform float opacity;
+@@ -470,6 +573,7 @@
+     this.scene.add(rain);
+     this.rain = rain;
+     this._rainMat = rainMat;
++    this._rainBase = snapshotRain(rain, rc.color);
+   }
+ 
+   /* ------------------------------------------------------------- apply a look */
+@@ -506,13 +610,18 @@
+       if (p.moonColor) u.moonColor.value.set(p.moonColor);
+       if (p.moonRadius != null) u.moonRadius.value = p.moonRadius;
+       if (p.moonGlow != null) u.moonGlow.value = p.moonGlow;
++      u.moonPhase.value = p.moonPhase != null ? p.moonPhase : 0.0;
++      u.cirrus.value = p.cirrusCoverage != null ? p.cirrusCoverage : 0.0;
++      this._cloudVel = p.cloudDriftVel || DEFAULT_CLOUD_DRIFT;
++      this._cirrusVel = p.cirrusDriftVel || DEFAULT_CIRRUS_DRIFT;
+       if (u.uSunSize) u.uSunSize.value = sc.sunSize != null ? sc.sunSize : 1.0; // tour sun-disc size
+       u.lightDir.value.set(sunDir[0], sunDir[1], sunDir[2]).normalize();
+ 
+       // Tour-only NIGHT overrides — reposition the moon high + behind the temple
+       // and thin/scatter the stars, WITHOUT touching the shared WebAR preset.
+       // Only when a moon is present (i.e. night / night-rain).
+-      if (u.moon.value > 0.001) {
++      // Skipped for the live sky, which already places the real moon and stars.
++      if (u.moon.value > 0.001 && !p.live) {
+         if (sc.nightMoonDir) u.moonDir.value.set(sc.nightMoonDir[0], sc.nightMoonDir[1], sc.nightMoonDir[2]).normalize();
+         if (sc.nightMoonRadius != null) u.moonRadius.value = sc.nightMoonRadius;
+         if (sc.nightMoonGlow != null) u.moonGlow.value = sc.nightMoonGlow;
+@@ -525,7 +634,10 @@
+       g.stone.value.set(p.groundColor);
+       g.grout.value.set(p.groundGrout);
+       g.horizon.value.set(p.skyHorizon);
++      g.hazeStart.value = p.groundHazeStart != null ? p.groundHazeStart : 0.9;
++      g.hazeEnd.value = p.groundHazeEnd != null ? p.groundHazeEnd : 0.99;
+     }
++    applyPrecipUniforms(this.rain, this._rainBase, p);
+     if (this.lights.ambient) {
+       this.lights.ambient.intensity = p.ambientIntensity;
+       this.lights.ambient.color.set(p.ambientColor);
+@@ -533,12 +645,15 @@
+     if (this.lights.sun) {
+       this.lights.sun.intensity = p.lightIntensity;
+       this.lights.sun.color.set(p.lightColor);
+-      this.lights.sun.position.set(sunDir[0], sunDir[1], sunDir[2]).multiplyScalar(50);
++      // Live skies light the temple from sceneLightDir (sun by day, moon / overhead fill by night).
++      const ld = p.sceneLightDir || sunDir;
++      this.lights.sun.position.set(ld[0], ld[1], ld[2]).multiplyScalar(50);
+     }
+     if (this.renderer && p.exposure != null) {
+       this._baseExposure = p.exposure;
+       this.renderer.toneMappingExposure = p.exposure;
+     }
++    if (this.onLook) this.onLook(p);
+   }
+ 
+   /* --------------------------------------------------------------- per frame */
+@@ -554,15 +669,24 @@
+    * path's _tick storm block. `falloff` is 0..1 (1 = viewer close to the temple).
+    */
+   update(now, dt, falloff) {
+-    if (this.sky) this.sky.material.uniforms.time.value = now;
++    if (this.sky) {
++      const su = this.sky.material.uniforms;
++      su.time.value = now;
++      // Advance cloud drift from the wind-derived velocities (eased by the preset tween).
++      const k = Math.min(dt, 0.25);
++      const cv = this._cloudVel || DEFAULT_CLOUD_DRIFT;
++      const hv = this._cirrusVel || DEFAULT_CIRRUS_DRIFT;
++      su.cloudDrift.value.x += cv[0] * k; su.cloudDrift.value.y += cv[1] * k; su.cloudDrift.value.z += cv[2] * k;
++      su.cirrusDrift.value.x += hv[0] * k; su.cirrusDrift.value.y += hv[1] * k; su.cirrusDrift.value.z += hv[2] * k;
++    }
+     if (this._rainMat) this._rainMat.uniforms.time.value = now;
+ 
+     const rainCfg = CONFIG.environment.rain;
+     const stormActive = this.rain && this.rain.visible;
+ 
+-    if (stormActive && rainCfg && rainCfg.lightning) {
++    if (stormActive && rainCfg && rainCfg.lightning && this._lightningAllowed()) {
+       const iv = rainCfg.strikeInterval;
+-      const nextGap = () => iv[0] + Math.random() * (iv[1] - iv[0]);
++      const nextGap = () => (iv[0] + Math.random() * (iv[1] - iv[0])) * this._strikeScale();
+       if (this._nextStrike == null) this._nextStrike = now + nextGap();
+       if (now >= this._nextStrike) {
+         this._flash = 1.0;
+@@ -588,9 +712,10 @@
+       const stormGain = falloff * (aCfg.rainBaseVolume != null ? aCfg.rainBaseVolume : 0.9);
+       if (stormActive) {
+         if (!this._audioRainOn) { this.audio.startRain(); this._audioRainOn = true; }
+-        if (Math.abs(stormGain - this._lastRainVol) > 0.015) {
+-          this.audio.setRainVolume(stormGain);
+-          this._lastRainVol = stormGain;
++        const rainVol = stormGain * this._rainAudioScale();
++        if (Math.abs(rainVol - this._lastRainVol) > 0.015) {
++          this.audio.setRainVolume(rainVol);
++          this._lastRainVol = rainVol;
+         }
+       } else if (this._audioRainOn) {
+         this.audio.stopRain();
+@@ -621,14 +746,12 @@
+   }
+ 
+   /** Update live-weather facts (realtime mode) and re-apply the look. */
+-  setWeather({ isDay, cloud, precip }) {
+-    this._weatherIsDay = isDay;
+-    this._weatherCloud = cloud;
+-    this._weatherPrecip = !!precip;
+-    if (this._mode() === 'realtime') {
+-      this.applyStyle(this.resolvePreset());
+-      if (this.rain) this.rain.visible = this.rainWanted();
+-    }
++  setWeather(w) {
++    this._weather = w || null;
++    this._weatherIsDay = w ? w.isDay : null;
++    this._weatherCloud = w ? w.cloud : null;
++    this._weatherPrecip = describeWeather(w).precipVisible;
++    this.applyLive(true);
+   }
+ 
+   /* ------------------------------------------------------ quality LOD (governor) */
+--- a/frontend/src/tour/tour-controller.js
++++ b/frontend/src/tour/tour-controller.js
+@@ -28,6 +28,8 @@
+ import { TourNavigation } from './tour-navigation.js';
+ import { weatherApi } from '@/services/api';
+ import { SpatialAudio } from '@/ar/spatial-audio';
++
++const LIVE_TICK_MS = 60 * 1000; // how often the live sky re-reads the clock
+ import { ARWalk } from './tour-ar.js';
+ import { TourLife } from './tour-life.js';
+ import { PigeonGuide } from './pigeon-guide.js';
+@@ -120,6 +122,9 @@
+       { ambient: this.ambient, sun: this.sun }, this.audio,
+     );
+     this.env.build();
++    // Keep the distance fog in step with the sky (colour from the horizon; in the
++    // live sky, haze/mist also pulls the far plane in).
++    this.env.onLook = (p) => this._syncFog(p);
+     this._sky = this.env.sky;       // kept for tour-ar.js (hides sky/ground in AR walk)
+     this._ground = this.env.ground;
+     if (this.scene.fog) {
+@@ -294,7 +299,7 @@
+     if (this.env && this.env._mode() === 'realtime') {
+       this._refreshWeather();
+       if (!this._weatherTimer) {
+-        this._weatherTimer = setInterval(() => this._refreshWeather(), CONFIG.weather.refreshMs);
++        this._weatherTimer = setInterval(() => this._liveTick(), LIVE_TICK_MS);
+       }
+     }
+ 
+@@ -305,6 +310,7 @@
+     this._running = false;
+     if (this._raf) cancelAnimationFrame(this._raf);
+     if (this._weatherTimer) { clearInterval(this._weatherTimer); this._weatherTimer = null; }
++    if (this.env && this.env.cancelLive) this.env.cancelLive();
+   }
+ 
+   /* ===================================================================== Build */
+@@ -446,14 +452,66 @@
+   }
+ 
+   // [WEATHER] Live weather → environment (only in 'realtime' mode, like WebAR).
++  /** Distance fog follows the sky colour; live haze/mist shortens the view distance. */
++  _syncFog(p) {
++    const fog = this.scene && this.scene.fog;
++    if (!fog || !p) return;
++    if (p.skyHorizon) fog.color.set(p.skyHorizon);
++    const haze = (p.live && p.live.haze) || 0;
++    const near = TOUR_CONFIG.scene.templeHeight * 6;
++    const baseFar = TOUR_CONFIG.camera.far * 0.9;
++    fog.far = Math.max(near + 20, baseFar * (1 - 0.8 * haze));
++  }
++
++  /**
++   * Weather simulator hook. `sim` = { weather, date, audioToneFactor } shows that
++   * weather at that Patan time instead of the real feed; `null` returns to live.
++   * Only affects 'Live Patan Weather' mode.
++   */
++  setSimulation(sim) {
++    if (!this.env) return;
++    this.env.setSimulation(sim);
++    if (sim) {
++      if (this.audio && sim.audioToneFactor != null) this.audio.setToneFactor(sim.audioToneFactor);
++    } else if (this.env._mode() === 'realtime') {
++      this._lastWeatherAt = 0; // back to the real feed: refresh right away
++      this._refreshWeather();
++    }
++  }
++
++  /**
++   * Testing aid (used by the weather simulator): stop the FPS governor from
++   * degrading the sky, and put clouds at full detail, so every cloud and weather
++   * effect can be seen even on a slow device. The HUD (?hud) still shows the real FPS.
++   */
++  setPerfLock(lock) {
++    this._govLock = !!lock;
++    if (lock && this.env) {
++      this.env.cloudsOn();
++      while (this.env.hardenSky()) { /* raise to full cloud detail */ }
++    }
++  }
++
++  /** Once a minute: move the sun/moon; fetch fresh weather when it is due. */
++  _liveTick() {
++    if (!this._running || !this.env || this.env._mode() !== 'realtime') return;
++    const every = CONFIG.weather.refreshMs;
++    if (!this.env._sim && Date.now() - (this._lastWeatherAt || 0) >= every) this._refreshWeather();
++    else this.env.applyLive(true);
++  }
++
+   async _refreshWeather() {
++    const every = CONFIG.weather.refreshMs;
+     try {
+-      const w = await weatherApi.get(); // { isDay, cloud, precip, audioToneFactor, ... }
+-      if (this.env) this.env.setWeather(w);
+-      if (this.audio && w.audioToneFactor != null) this.audio.setToneFactor(w.audioToneFactor);
+-      if (this.scene.fog) this.scene.fog.color.copy(new THREE.Color(this.env.resolvePreset().skyHorizon || '#80caf8'));
++      const w = await weatherApi.get(); // raw live-sky inputs + legacy { isDay, cloud, precip, audioToneFactor }
++      this._lastWeatherAt = Date.now();
++      if (this.env) this.env.setWeather(w); // re-applies the look (eased)
++      if (this.audio && w.audioToneFactor != null && !this.env._sim) this.audio.setToneFactor(w.audioToneFactor);
+       console.info('[tour] live weather applied');
+     } catch (err) {
++      // Retry in ~2 min instead of waiting a full cycle; still advance the sun.
++      this._lastWeatherAt = Date.now() - every + 2 * 60 * 1000;
++      if (this.env) this.env.applyLive(true);
+       console.warn('[tour] live weather unavailable, keeping current style:', err.message);
+     }
+   }
+@@ -644,6 +702,7 @@
+     if (now - this._lastGov < 700) return; // adjust at most ~1.4×/sec
+     this._lastGov = now;
+     const fps = this._fpsSamples.length;
++    if (this._govLock) return; // testing: keep clouds on whatever the frame rate
+     const target = CONFIG.quality.targetFps || 55;
+ 
+     // [WEATHER] Same ordered LOD ladder as WebAR, so the procedural cloud sky
+@@ -716,11 +775,14 @@
+     if (mode === 'realtime') {
+       this._refreshWeather();
+       if (!this._weatherTimer) {
+-        this._weatherTimer = setInterval(() => this._refreshWeather(), CONFIG.weather.refreshMs);
++        this._weatherTimer = setInterval(() => this._liveTick(), LIVE_TICK_MS);
++      }
++    } else {
++      if (this._weatherTimer) {
++        clearInterval(this._weatherTimer);
++        this._weatherTimer = null;
+       }
+-    } else if (this._weatherTimer) {
+-      clearInterval(this._weatherTimer);
+-      this._weatherTimer = null;
++      if (this.env) this.env.cancelLive();
+     }
+   }
+ 
+--- a/frontend/src/pages/ArExperience.jsx
++++ b/frontend/src/pages/ArExperience.jsx
+@@ -16,6 +16,8 @@
+ import { ARController } from '@/ar/ar-controller'
+ import LoadingProgress from '@/components/ui/LoadingProgress'
+ import ModeSelect from '@/components/ui/ModeSelect'
++import WeatherSimulator from '@/components/ui/WeatherSimulator'
++import { isSimulatorEnabled } from '@/ar/sim-weather'
+ import { arApi } from '@/services/api'
+ import { WEATHER_MODE_OPTIONS } from '@/utils/constants'
+ import { getPreference, setPreference } from '@/utils/preferences'
+@@ -187,6 +189,14 @@
+         </div>
+       )}
+ 
++      {/* Weather simulator (dev builds or ?sim) — only meaningful in Live Patan Weather mode */}
++      {isSimulatorEnabled() && (
++        <WeatherSimulator
++          controllerRef={controllerRef}
++          active={phase === 'running' && weatherMode === 'realtime'}
++        />
++      )}
++
+       {/* Pre-start / loading / error overlay (hides once AR camera is running) */}
+       {phase !== 'running' && (
+         <div className="fixed inset-0 z-[55] grid place-items-center p-5 bg-[radial-gradient(120%_120%_at_50%_0%,#1c130c_0%,#0a0705_70%)]">
+--- a/frontend/src/pages/VirtualTour.jsx
++++ b/frontend/src/pages/VirtualTour.jsx
+@@ -12,6 +12,8 @@
+ 
+ import LoadingProgress from '@/components/ui/LoadingProgress'
+ import ModeSelect from '@/components/ui/ModeSelect'
++import WeatherSimulator from '@/components/ui/WeatherSimulator'
++import { isSimulatorEnabled } from '@/ar/sim-weather'
+ import PigeonGuidePanel from '@/components/tour/PigeonGuidePanel'
+ import { tourApi } from '@/services/api'
+ import { setTourRuntimeConfig } from '@/tour/runtime-config'
+@@ -258,6 +260,16 @@
+         </>
+       )}
+ 
++      {/* Weather simulator (dev builds or ?sim) — only meaningful in Live Patan Weather mode */}
++      {isSimulatorEnabled() && (
++        <WeatherSimulator
++          controllerRef={controllerRef}
++          placement="top-right"
++          canLockClouds
++          active={phase === 'running' && weatherMode === 'realtime'}
++        />
++      )}
++
+       {/* Pre-start / loading / error overlay */}
+       {phase !== 'running' && (
+         <div className="fixed inset-0 z-[55] grid place-items-center p-5 bg-[radial-gradient(120%_120%_at_50%_0%,#1c130c_0%,#0a0705_70%)]">
