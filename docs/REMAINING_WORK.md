@@ -3,21 +3,22 @@
 **IOE Pulchowk Campus (IPCV Cluster) · Major Project**  
 **Team:** Pankaj Sharma (`PUL079BCT053`) · Rajababu Sah Lahera (`PUL079BCT066`) · Rakesh Shrestha (`PUL079BCT067`) · Rohit Kumar (`PUL079BCT070`)
 
-> **Big update — 85% of the whole project is DONE and pushed to GitHub!**  
-> All coding, tracking, 181-photo Patan dataset, 3D point cloud (SfM) + smooth animation, real pigeon + temple/night/rain/thunder audio, live weather, bilingual Pari guide, GitHub Pages build, and the 44-page LaTeX Progress Report are finished.
+> **Big update — almost 90% of the whole project is DONE and pushed to GitHub!**  
+> All coding, smooth 4-side tracking, compressed 7.4 MB Krishna Mandir model + live loading percentages, 181-photo Patan dataset, 3D point cloud (SfM) + smooth animation, real pigeon + temple/night/rain/thunder audio, live weather, bilingual Pari guide (with Follow/Stay mode), live GitHub Pages site, and the 44-page LaTeX Progress Report are finished.
 >
-> Only **4 real-world tasks** remain (no heavy coding left!). Everything below is written in **simple English** with exact step-by-step instructions and divided fairly among all 4 members.
+> Only **3 required real-world tasks** (+ 1 optional Blender bonus) remain! Everything below is written in **simple English** with exact step-by-step instructions and divided fairly among all 4 members.
 
 ---
 
 ## 1. What Is Already Done (Nothing Left to Do Here!)
 
-- **All Website & AR Code:** Working AR camera mode (`/ar`), 3D Virtual Tour (`/tour/krishna-mandir`), photo gallery, and License page.
+- **All Website, AR & Percentage Loading Code:** Working AR camera mode (`/ar`), 3D Virtual Tour (`/tour/krishna-mandir`), verbose percentage loading bars (`0%–100%`), photo gallery, and License page.
+- **Compressed 7.4 MB Krishna Mandir 3D Model:** Reduced from 17.3 MB down to 7.4 MB (`krishna-mandir.glb`) and fixed our loader so phones download and render it fast and cleanly. *(Thanks Pankaj!)*
 - **Smooth 4-Side Tracking:** Handles turning corners smoothly, removes shaky hands, and holds the view for 2.4 seconds if your hand blocks the camera.
 - **181 Real Patan Photos & 4 Picture Stickers:** Audited all 181 photos, created 4 Grade-A printable temple stickers (`93.2–100/100`), and compiled `targets.mind`.
 - **Real 3D Point Cloud (SfM) + Smooth Animation:** Built from 164 real photos of Krishna Mandir (`439 KB`), leveled straight, and added a buttery peel animation when clicking **SfM**.
 - **All 4 Ambient Sounds + 15 Real Pigeon Sounds:** Temple bells (`temple-ambience.mp3`), night crickets (`night.mp3`), rain (`rain.mp3`), thunder (`thunder.mp3`), plus 15 flying pigeon sounds that change pitch as birds fly past. *(Thanks Rajababu!)*
-- **Bilingual Guide (Pari):** Speaks and answers in English and Nepali, flies to 5 clickable golden hotspots with real Patan photos.
+- **Bilingual Guide (Pari) + Follow/Stay Toggle:** Speaks and answers in English and Nepali, flies to 5 clickable golden hotspots with real Patan photos, and lets users toggle whether Pari follows in real time or stays put.
 - **Live Free HTTPS Website (GitHub Pages):** Already live at `https://r-stha.github.io/HeritageLens_WebAR/` — works directly on Android Chrome and iOS Safari with automatic updates on every `git push`!
 - **Mid-Term Progress Report:** 44-page LaTeX report + compiled PDF + Overleaf ZIP ready in `report/`.
 
@@ -28,7 +29,7 @@
 | Member | Main Responsibility | Estimated Time |
 | :--- | :--- | :--- |
 | **Rakesh** (`067`) | *(GitHub Pages already LIVE!)*<br/>1. Print & stick the 4 matte stickers on the 3D model<br/>2. Measure the sticker box with a ruler/caliper & update 4 numbers in `appConfig.js`<br/>3. Help Rohit test on 3 phones | ~2 hours total |
-| **Pankaj** (`053`) | 1. 3D-print 2 miniature Krishna Mandir bases (1 main + 1 backup)<br/>2. Shrink the 4 big textures inside `krishna-mandir.glb` so phones load it fast<br/>3. *(Bonus)* Export 3–4 simple nearby Patan temples in Blender | ~1 day (printing) + 3 hours |
+| **Pankaj** (`053`) | *(Model shrink to 7.4 MB already DONE!)*<br/>1. 3D-print 2 miniature Krishna Mandir bases (1 main + 1 backup)<br/>2. *(Optional bonus)* Export 3–4 simple nearby Patan temples in Blender | ~1 day (printing) |
 | **Rajababu** (`066`) | *(Ambient audio already DONE!)*<br/>1. Fill in Supervisor's name in `report/main.tex` & submit Progress Report<br/>2. Run the 30-person "try our app" survey (Google Form) at Pulchowk<br/>3. Record a clean 90-second backup demo video | ~3–4 hours total |
 | **Rohit** (`070`) | 1. Print & paste the permanent QR code sticker on the 3D model base<br/>2. Record 60-second test runs on 3 phones (cheap Android, mid Android, iPhone) using `?eval=1`<br/>3. Run the 1-line Python script to generate final charts & put them into the Final Report | ~3–4 hours total |
 
@@ -80,16 +81,11 @@ Why we need this: Right now the code has rough placeholder distances (`0.55`) fo
 
 ---
 
-### Task 3: Make the 3D Temple Load Faster on Phones *(Blender Polish)*
+### Task 3: Add Nearby Patan Landmarks *(Optional Blender Bonus — Model Shrink Already Done!)*
 **Owner:** **Pankaj**
 
-Why we need this: Right now `krishna-mandir.glb` is `~16.5 MB` because 4 Lion/Garuda textures inside it are huge. Shrinking those 4 images cuts the download size by 65% so phones on mobile data load it in 2 seconds.
-
-**How to do it (step by step):**
-1. Open `backend/assets/models/krishna-mandir.glb` in **Blender**.
-2. In the **Image Editor**, find the 4 biggest Lion/Garuda textures and resize them to **`1024 × 1024`** pixels.
-3. Export back to `backend/assets/models/krishna-mandir.glb` with **JPEG / WebP compression** enabled (target size: **`5–6 MB`** instead of 16.5 MB).
-4. *(Optional visual upgrade if time allows)*: Model or clean up **3–4 lightweight nearby Patan buildings** (Char Narayan Temple, Vishwanath Temple, Taleju Bell, Patan Museum facade), keeping each under **`1 MB`** and `15,000` triangles, centered at ground `(0, 0, 0)`, so the square around Krishna Mandir looks even more authentic!
+- ✅ **Already Done:** `backend/assets/models/krishna-mandir.glb` has already been shrunk from **17.3 MB → 7.4 MB** (`KHR_mesh_quantization`) and loads cleanly in both AR and Virtual Tour!
+- *(Optional visual upgrade if time allows before viva)*: Export **3–4 lightweight nearby Patan buildings** (Char Narayan Temple, Vishwanath Temple, Taleju Bell, Patan Museum facade), keeping each under **`1 MB`** and `15,000` triangles, centered at ground `(0, 0, 0)`, so the square around Krishna Mandir looks even more authentic than the generic repeating buildings.
 
 ---
 
