@@ -29,6 +29,7 @@
  */
 
 import { loadTourDependencies } from '@/ar/deps';
+import { createGroundMaterial } from '@/utils/ground-material';
 import { CONFIG, TOUR_CONFIG } from './runtime-config.js';
 // Pure sky maths (no THREE, no AR-controller coupling): real sun/moon + live weather → sky.
 import {
@@ -438,64 +439,13 @@ export class TourEnvironment {
   _buildGround() {
     const far = (TOUR_CONFIG.camera && TOUR_CONFIG.camera.far) || 400;
     const groundRadius = far * 0.4; // < sky dome (far*0.95); haze fades its far rim
-    const groundMat = new THREE.ShaderMaterial({
+    const groundMat = createGroundMaterial(THREE, {
+      tileSize: GROUND_TILE,
+      radius: groundRadius,
+      hazeStart: 0.90,
+      hazeEnd: 0.99,
       fog: false,
-      uniforms: {
-        stone: { value: new THREE.Color() },
-        grout: { value: new THREE.Color() },
-        horizon: { value: new THREE.Color() },
-        tileSize: { value: GROUND_TILE },
-        radius: { value: groundRadius },
-        hazeStart: { value: 0.90 },
-        hazeEnd: { value: 0.99 },
-        uStoneMap: { value: null },
-        uHasMap: { value: 0.0 },
-      },
-      vertexShader: `varying vec2 vXY;
-        void main(){ vXY = position.xy;
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
-      fragmentShader: `
-        varying vec2 vXY;
-        uniform vec3 stone, grout, horizon;
-        uniform float tileSize, radius, hazeStart, hazeEnd, uHasMap;
-        uniform sampler2D uStoneMap;
-        float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233))) * 43758.5453); }
-        void main(){
-          vec2 p = vXY / tileSize;
-          vec2 f = fract(p);
-          float lx = smoothstep(0.0, 0.035, f.x) * smoothstep(0.0, 0.035, 1.0 - f.x);
-          float ly = smoothstep(0.0, 0.035, f.y) * smoothstep(0.0, 0.035, 1.0 - f.y);
-          vec3 col = mix(grout, stone, min(lx, ly));
-          float tileHash = hash(floor(p));
-          col *= 0.90 + 0.20 * tileHash;
-          if (uHasMap > 0.5) {
-            vec3 tex = texture2D(uStoneMap, p * 0.45).rgb;
-            col *= mix(vec3(1.0), 0.42 + 1.12 * tex, 0.78);
-          }
-          float d = length(vXY);
-          col *= mix(0.65, 1.0, smoothstep(0.0, radius * 0.08, d));
-          float normD = d / max(radius, 1e-3);
-          float groundHaze = smoothstep(hazeStart, hazeEnd, normD);
-          col = mix(col, horizon, groundHaze);
-          gl_FragColor = vec4(col, 1.0);
-        }`,
     });
-
-    // Load real 512x512 Patan flagstone texture asynchronously (43 KB, single tap, low-end safe)
-    try {
-      const loader = new THREE.TextureLoader();
-      loader.load(assetUrl('/assets/textures/patan-flagstone.jpg'), (tex) => {
-        tex.wrapS = THREE.RepeatWrapping;
-        tex.wrapT = THREE.RepeatWrapping;
-        tex.generateMipmaps = true;
-        tex.minFilter = THREE.LinearMipmapLinearFilter;
-        tex.magFilter = THREE.LinearFilter;
-        tex.anisotropy = this.tier === 'low' ? 1 : Math.min(4, this.renderer.capabilities.getMaxAnisotropy());
-        this._stoneTex = tex;
-        groundMat.uniforms.uStoneMap.value = tex;
-        groundMat.uniforms.uHasMap.value = 1.0;
-      });
-    } catch { /* fallback to procedural stone */ }
 
     const ground = new THREE.Mesh(
       new THREE.CircleGeometry(groundRadius, this._q.groundSegments),
@@ -629,7 +579,7 @@ export class TourEnvironment {
         if (sc.nightStarIntensity != null) u.stars.value = sc.nightStarIntensity;
       }
     }
-    if (this.ground) {
+    if (this.ground?.material?.uniforms) {
       const g = this.ground.material.uniforms;
       g.stone.value.set(p.groundColor);
       g.grout.value.set(p.groundGrout);

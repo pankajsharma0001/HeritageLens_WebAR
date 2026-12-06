@@ -15,7 +15,9 @@ import {
   buildLivePreset, describeWeather, isNightAt, tweenPreset, applyPrecipUniforms, snapshotRain,
   DEFAULT_CLOUD_DRIFT, DEFAULT_CIRRUS_DRIFT, PATAN,
 } from '@/ar/sky-model'
+import { createGroundMaterial } from '@/utils/ground-material'
 import { EvalTelemetry } from '@/utils/eval-telemetry'
+import { fetchBinary } from '@/utils/fetchGz'
 
 const LIVE_TICK_MS = 60 * 1000 // how often the live sky re-reads the clock
 
@@ -94,9 +96,17 @@ export class ARController {
 
     this._reportProgress(28, 'Preparing MindAR…')
     const { tracking, rig, markers, assets } = this.config
+    // Marker database: use the pre-gzipped sidecar (3.1 MB -> ~1.6 MB) when present.
+    let targetSrc = assets.targets
+    try {
+      this._targetBlobUrl = URL.createObjectURL(new Blob([await fetchBinary(assets.targets)]))
+      targetSrc = this._targetBlobUrl
+    } catch {
+      /* keep the plain URL */
+    }
     this.mindar = new MindARThree({
       container: this.container,
-      imageTargetSrc: assets.targets,
+      imageTargetSrc: targetSrc,
       maxTrack: rig?.useMarkerOffsets ? markers.length : this.q.maxTrack,
       filterMinCF: tracking.filterMinCF,
       filterBeta: tracking.filterBeta,
@@ -499,37 +509,11 @@ export class ARController {
 
     const ground = new THREE.Mesh(
       new THREE.CircleGeometry(maxDim * env.groundRadiusFactor, this.q.groundSegments),
-      new THREE.ShaderMaterial({
-        uniforms: {
-          stone: { value: new THREE.Color() },
-          grout: { value: new THREE.Color() },
-          horizon: { value: new THREE.Color() },
-          tileSize: { value: maxDim * 0.12 },
-          radius: { value: maxDim * env.groundRadiusFactor },
-          hazeStart: { value: 0.90 },
-          hazeEnd: { value: 0.99 },
-        },
-        vertexShader: `varying vec2 vXY;
-          void main(){ vXY = position.xy;
-            gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
-        fragmentShader: `
-          varying vec2 vXY;
-          uniform vec3 stone, grout, horizon;
-          uniform float tileSize, radius, hazeStart, hazeEnd;
-          float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233))) * 43758.5453); }
-          void main(){
-            vec2 p = vXY / tileSize;
-            vec2 f = fract(p);
-            float lx = smoothstep(0.0, 0.04, f.x) * smoothstep(0.0, 0.04, 1.0 - f.x);
-            float ly = smoothstep(0.0, 0.04, f.y) * smoothstep(0.0, 0.04, 1.0 - f.y);
-            vec3 col = mix(grout, stone, min(lx, ly));
-            col *= 0.88 + 0.24 * hash(floor(p));
-            float d = length(vXY);
-            col *= mix(0.65, 1.0, smoothstep(0.0, radius * 0.08, d));
-            float groundHaze = smoothstep(hazeStart, hazeEnd, d / max(radius, 1e-3));
-            col = mix(col, horizon, groundHaze);
-            gl_FragColor = vec4(col, 1.0);
-          }`,
+      createGroundMaterial(THREE, {
+        tileSize: maxDim * 0.12,
+        radius: maxDim * env.groundRadiusFactor,
+        hazeStart: 0.90,
+        hazeEnd: 0.99,
       }),
     )
     ground.rotation.x = -Math.PI / 2
@@ -779,7 +763,7 @@ export class ARController {
       this._cirrusVel = p.cirrusDriftVel || DEFAULT_CIRRUS_DRIFT
       u.lightDir.value.set(p.lightDir[0], p.lightDir[1], p.lightDir[2]).normalize()
     }
-    if (this._ground) {
+    if (this._ground?.material?.uniforms) {
       const g = this._ground.material.uniforms
       g.stone.value.set(p.groundColor)
       g.grout.value.set(p.groundGrout)

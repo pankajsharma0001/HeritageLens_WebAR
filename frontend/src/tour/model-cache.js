@@ -11,6 +11,8 @@
  *    MeshLambertMaterial on `low`-tier devices for huge mobile GPU savings.
  */
 
+import { fetchBinary } from '@/utils/fetchGz';
+
 const _gltfPromiseCache = new Map();
 
 /**

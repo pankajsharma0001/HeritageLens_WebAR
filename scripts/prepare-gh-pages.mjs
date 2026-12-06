@@ -12,6 +12,7 @@
 
 import fs from 'node:fs'
 import path from 'node:path'
+import zlib from 'node:zlib'
 import { fileURLToPath } from 'node:url'
 
 import { APP_CONFIG } from '../backend/config/appConfig.js'
@@ -41,6 +42,38 @@ fs.writeFileSync(
 
 // 2. Copy backend/assets/ -> frontend/dist/assets/
 fs.cpSync(ASSETS_SRC, ASSETS_DST, { recursive: true })
+
+// 2b. Size trimming ------------------------------------------------------------
+//  - Only ship the marker database the app really loads (APP_CONFIG.assets.targets);
+//    the other experimental .mind variants are never requested.
+//  - Write a `<file>.gz` sidecar for every large binary. GitHub Pages does not
+//    compress .glb/.mind, and `frontend/src/utils/fetchGz.js` downloads these
+//    sidecars and unzips them in the browser (falls back to the originals).
+const usedTarget = path.basename(APP_CONFIG.assets.targets)
+const targetsDir = path.join(ASSETS_DST, 'targets')
+if (fs.existsSync(targetsDir)) {
+  for (const f of fs.readdirSync(targetsDir)) {
+    if (f.endsWith('.mind') && f !== usedTarget) fs.rmSync(path.join(targetsDir, f))
+  }
+}
+let gzSaved = 0
+const GZ_EXT = new Set(['.glb', '.mind', '.bin'])
+const walk = (dir) => {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name)
+    if (entry.isDirectory()) { walk(full); continue }
+    if (!GZ_EXT.has(path.extname(entry.name).toLowerCase())) continue
+    const raw = fs.readFileSync(full)
+    if (raw.length < 100 * 1024) continue
+    const gz = zlib.gzipSync(raw, { level: 9 })
+    if (gz.length < raw.length * 0.9) {
+      fs.writeFileSync(`${full}.gz`, gz)
+      gzSaved += raw.length - gz.length
+    }
+  }
+}
+walk(ASSETS_DST)
+console.log(`[gh-pages] gzip sidecars save ~${(gzSaved / 1e6).toFixed(1)} MB per full download`)
 
 // 3. Copy interactive visual team guide if present
 const guideSrc = path.join(ROOT, 'docs', 'HeritageLens_Team_Guide.html')
