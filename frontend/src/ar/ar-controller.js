@@ -11,6 +11,7 @@ import { IMUBridge, OneEuroPoseFilter } from '@/ar/imu-bridge'
 import { CameraLightEstimator } from '@/ar/light-estimator'
 import { SpatialAudio } from '@/ar/spatial-audio'
 import { weatherApi } from '@/services/api'
+import { createGroundMaterial } from '@/utils/ground-material'
 import { EvalTelemetry } from '@/utils/eval-telemetry'
 
 export class ARController {
@@ -458,37 +459,11 @@ export class ARController {
 
     const ground = new THREE.Mesh(
       new THREE.CircleGeometry(maxDim * env.groundRadiusFactor, this.q.groundSegments),
-      new THREE.ShaderMaterial({
-        uniforms: {
-          stone: { value: new THREE.Color() },
-          grout: { value: new THREE.Color() },
-          horizon: { value: new THREE.Color() },
-          tileSize: { value: maxDim * 0.12 },
-          radius: { value: maxDim * env.groundRadiusFactor },
-          hazeStart: { value: 0.90 },
-          hazeEnd: { value: 0.99 },
-        },
-        vertexShader: `varying vec2 vXY;
-          void main(){ vXY = position.xy;
-            gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
-        fragmentShader: `
-          varying vec2 vXY;
-          uniform vec3 stone, grout, horizon;
-          uniform float tileSize, radius, hazeStart, hazeEnd;
-          float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233))) * 43758.5453); }
-          void main(){
-            vec2 p = vXY / tileSize;
-            vec2 f = fract(p);
-            float lx = smoothstep(0.0, 0.04, f.x) * smoothstep(0.0, 0.04, 1.0 - f.x);
-            float ly = smoothstep(0.0, 0.04, f.y) * smoothstep(0.0, 0.04, 1.0 - f.y);
-            vec3 col = mix(grout, stone, min(lx, ly));
-            col *= 0.88 + 0.24 * hash(floor(p));
-            float d = length(vXY);
-            col *= mix(0.65, 1.0, smoothstep(0.0, radius * 0.08, d));
-            float groundHaze = smoothstep(hazeStart, hazeEnd, d / max(radius, 1e-3));
-            col = mix(col, horizon, groundHaze);
-            gl_FragColor = vec4(col, 1.0);
-          }`,
+      createGroundMaterial(THREE, {
+        tileSize: maxDim * 0.12,
+        radius: maxDim * env.groundRadiusFactor,
+        hazeStart: 0.90,
+        hazeEnd: 0.99,
       }),
     )
     ground.rotation.x = -Math.PI / 2
@@ -668,7 +643,7 @@ export class ARController {
       if (p.moonGlow != null) u.moonGlow.value = p.moonGlow
       u.lightDir.value.set(p.lightDir[0], p.lightDir[1], p.lightDir[2]).normalize()
     }
-    if (this._ground) {
+    if (this._ground?.material?.uniforms) {
       const g = this._ground.material.uniforms
       g.stone.value.set(p.groundColor)
       g.grout.value.set(p.groundGrout)
