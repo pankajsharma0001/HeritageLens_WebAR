@@ -12,6 +12,7 @@ import { CameraLightEstimator } from '@/ar/light-estimator'
 import { SpatialAudio } from '@/ar/spatial-audio'
 import { weatherApi } from '@/services/api'
 import { EvalTelemetry } from '@/utils/eval-telemetry'
+import { fetchBinary } from '@/utils/fetchGz'
 
 export class ARController {
   constructor(container, config, initialWeather = null) {
@@ -69,9 +70,17 @@ export class ARController {
     this.q = this._detectQuality()
 
     const { tracking, rig, markers, assets } = this.config
+    // Marker database: use the pre-gzipped sidecar (3.1 MB -> ~1.6 MB) when present.
+    let targetSrc = assets.targets
+    try {
+      this._targetBlobUrl = URL.createObjectURL(new Blob([await fetchBinary(assets.targets)]))
+      targetSrc = this._targetBlobUrl
+    } catch {
+      /* keep the plain URL */
+    }
     this.mindar = new MindARThree({
       container: this.container,
-      imageTargetSrc: assets.targets,
+      imageTargetSrc: targetSrc,
       maxTrack: rig?.useMarkerOffsets ? markers.length : this.q.maxTrack,
       filterMinCF: tracking.filterMinCF,
       filterBeta: tracking.filterBeta,
@@ -248,7 +257,11 @@ export class ARController {
     this.templeGroup.visible = false
     this.scene.add(this.templeGroup)
 
-    const gltf = await loader.loadAsync(this.config.assets.model)
+    const modelUrl = this.config.assets.model
+    const gltf = await loader.parseAsync(
+      await fetchBinary(modelUrl),
+      String(modelUrl).split('?')[0].replace(/[^/]*$/, ''),
+    )
     const model = gltf.scene
 
     const rawBox = new THREE.Box3().setFromObject(model)
