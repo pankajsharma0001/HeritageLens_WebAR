@@ -11,14 +11,16 @@ import { IMUBridge, OneEuroPoseFilter } from '@/ar/imu-bridge'
 import { CameraLightEstimator } from '@/ar/light-estimator'
 import { SpatialAudio } from '@/ar/spatial-audio'
 import { weatherApi } from '@/services/api'
+import { createGroundMaterial } from '@/utils/ground-material'
 import { EvalTelemetry } from '@/utils/eval-telemetry'
 import { fetchBinary } from '@/utils/fetchGz'
 
 export class ARController {
-  constructor(container, config, initialWeather = null) {
+  constructor(container, config, initialWeather = null, onProgress = null) {
     this.container = container
     // Clone shallowly so URL test overrides (?tier=, ?env=) don't mutate caller state.
     this.config = structuredClone(config)
+    this._onProgress = onProgress
     this.audio = new SpatialAudio(this.config)
 
     this._visible = new Set()
@@ -38,7 +40,15 @@ export class ARController {
     }
   }
 
+  _reportProgress(percent, label) {
+    this._onProgress?.({
+      percent: Math.max(0, Math.min(100, Math.round(percent))),
+      label,
+    })
+  }
+
   async init() {
+    this._reportProgress(12, 'Loading AR tracker…')
     const { THREE, GLTFLoader, RoomEnvironment, MindARThree } = await loadARDependencies()
     this.THREE = THREE
 
@@ -69,6 +79,7 @@ export class ARController {
     this._applyUrlOverrides()
     this.q = this._detectQuality()
 
+    this._reportProgress(28, 'Preparing MindAR…')
     const { tracking, rig, markers, assets } = this.config
     // Marker database: use the pre-gzipped sidecar (3.1 MB -> ~1.6 MB) when present.
     let targetSrc = assets.targets
@@ -137,6 +148,7 @@ export class ARController {
     this._setupLights()
     this._setupAnchors()
     await this._loadTemple(GLTFLoader)
+    this._reportProgress(84, 'Setting up spatial audio…')
     this.audio.init()
 
     return this
@@ -257,11 +269,15 @@ export class ARController {
     this.templeGroup.visible = false
     this.scene.add(this.templeGroup)
 
-    const modelUrl = this.config.assets.model
-    const gltf = await loader.parseAsync(
-      await fetchBinary(modelUrl),
-      String(modelUrl).split('?')[0].replace(/[^/]*$/, ''),
-    )
+    this._reportProgress(35, 'Loading Krishna Mandir…')
+    const gltf = await loader.loadAsync(this.config.assets.model, (evt) => {
+      if (!evt) return
+      const ratio = evt.lengthComputable && evt.total > 0
+        ? evt.loaded / evt.total
+        : Math.min(0.95, (evt.loaded || 0) / (7.7 * 1024 * 1024))
+      this._reportProgress(35 + Math.max(0, Math.min(1, ratio)) * 43, 'Loading Krishna Mandir…')
+    })
+    this._reportProgress(80, 'Preparing temple geometry…')
     const model = gltf.scene
 
     const rawBox = new THREE.Box3().setFromObject(model)
@@ -452,37 +468,11 @@ export class ARController {
 
     const ground = new THREE.Mesh(
       new THREE.CircleGeometry(maxDim * env.groundRadiusFactor, this.q.groundSegments),
-      new THREE.ShaderMaterial({
-        uniforms: {
-          stone: { value: new THREE.Color() },
-          grout: { value: new THREE.Color() },
-          horizon: { value: new THREE.Color() },
-          tileSize: { value: maxDim * 0.12 },
-          radius: { value: maxDim * env.groundRadiusFactor },
-          hazeStart: { value: 0.90 },
-          hazeEnd: { value: 0.99 },
-        },
-        vertexShader: `varying vec2 vXY;
-          void main(){ vXY = position.xy;
-            gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
-        fragmentShader: `
-          varying vec2 vXY;
-          uniform vec3 stone, grout, horizon;
-          uniform float tileSize, radius, hazeStart, hazeEnd;
-          float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233))) * 43758.5453); }
-          void main(){
-            vec2 p = vXY / tileSize;
-            vec2 f = fract(p);
-            float lx = smoothstep(0.0, 0.04, f.x) * smoothstep(0.0, 0.04, 1.0 - f.x);
-            float ly = smoothstep(0.0, 0.04, f.y) * smoothstep(0.0, 0.04, 1.0 - f.y);
-            vec3 col = mix(grout, stone, min(lx, ly));
-            col *= 0.88 + 0.24 * hash(floor(p));
-            float d = length(vXY);
-            col *= mix(0.65, 1.0, smoothstep(0.0, radius * 0.08, d));
-            float groundHaze = smoothstep(hazeStart, hazeEnd, d / max(radius, 1e-3));
-            col = mix(col, horizon, groundHaze);
-            gl_FragColor = vec4(col, 1.0);
-          }`,
+      createGroundMaterial(THREE, {
+        tileSize: maxDim * 0.12,
+        radius: maxDim * env.groundRadiusFactor,
+        hazeStart: 0.90,
+        hazeEnd: 0.99,
       }),
     )
     ground.rotation.x = -Math.PI / 2
@@ -662,7 +652,7 @@ export class ARController {
       if (p.moonGlow != null) u.moonGlow.value = p.moonGlow
       u.lightDir.value.set(p.lightDir[0], p.lightDir[1], p.lightDir[2]).normalize()
     }
-    if (this._ground) {
+    if (this._ground?.material?.uniforms) {
       const g = this._ground.material.uniforms
       g.stone.value.set(p.groundColor)
       g.grout.value.set(p.groundGrout)

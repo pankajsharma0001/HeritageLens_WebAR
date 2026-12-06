@@ -40,7 +40,7 @@ import { assetUrl } from '@/utils/assetUrl';
 import { buildBatchedStaticGroup, loadCachedGLTF } from './model-cache.js';
 
 export class TourController {
-  constructor(container, { onExit, onMoveModeChange, onGuideTap, onGuideStatus, onWaypointChange, onHotspotSelect } = {}) {
+  constructor(container, { onExit, onMoveModeChange, onGuideTap, onGuideStatus, onWaypointChange, onHotspotSelect, onProgress } = {}) {
     this.container = container;
     this._onExit = onExit || null;
     this._onMoveModeChange = onMoveModeChange || null;
@@ -48,6 +48,7 @@ export class TourController {
     this._onGuideStatus = onGuideStatus || null;
     this._onWaypointChange = onWaypointChange || null;
     this._onHotspotSelect = onHotspotSelect || null;
+    this._onProgress = onProgress || null;
     this.evalTelemetry = new EvalTelemetry('tour');
     this._lastWaypointIdx = -1;
     this._lastBadgeText = '';
@@ -76,10 +77,18 @@ export class TourController {
 
   /* =============================================================== Lifecycle */
 
+  _reportProgress(percent, label) {
+    this._onProgress?.({
+      percent: Math.max(0, Math.min(100, Math.round(percent))),
+      label,
+    });
+  }
+
   async init() {
     this._tier = this._detectTier();
     try { this._hudOn = new URLSearchParams(location.search).has('hud'); } catch { this._hudOn = false; }
 
+    this._reportProgress(12, 'Preparing 3D engine…');
     this._buildRenderer();
     // Refine tier using actual WebGL GPU renderer string (catches budget mobile Mali/Adreno/software GPUs)
     this._refineTierFromGPU();
@@ -105,6 +114,7 @@ export class TourController {
     // path (reuses CONFIG.environment / CONFIG.quality read-only). Replaces the
     // tour's old cheap gradient sky. Carries the same octaves→resolution→clouds-off
     // LOD ladder so it runs on low- AND high-end phones (governed in _governFps).
+    this._reportProgress(22, 'Building Patan sky…');
     this.env = new TourEnvironment(
       this.scene, this.renderer, this._tier,
       { ambient: this.ambient, sun: this.sun }, this.audio,
@@ -118,6 +128,7 @@ export class TourController {
 
     await this._loadTemple();
 
+    this._reportProgress(84, 'Setting up navigation…');
     this.nav = new TourNavigation(this.renderer.domElement, this.scene, this.camera, {
       look: TOUR_CONFIG.look,
       waypoints: TOUR_CONFIG.move.waypoints,
@@ -133,6 +144,7 @@ export class TourController {
     this.ar = new ARWalk(this);
 
     // Living scene (pigeons + people) — tour-only, fully isolated in tour-life.js.
+    this._reportProgress(90, 'Spawning pigeons & Pari…');
     const lifeOn = TOUR_CONFIG.life && TOUR_CONFIG.life.enabled
       && new URLSearchParams(location.search).get('life') !== '0';
     if (lifeOn) {
@@ -168,6 +180,7 @@ export class TourController {
 
     // 3D interactive architectural hotspots on Krishna Mandir (Garuda, 3 floors,
     // Mahabharata & Ramayana friezes, 21 gilded pinnacles).
+    this._reportProgress(95, 'Adding temple hotspots…');
     const hotspotsOn = new URLSearchParams(location.search).get('hotspots') !== '0';
     if (hotspotsOn) {
       this.hotspots = new TourHotspots(
@@ -380,7 +393,11 @@ export class TourController {
   }
 
   async _loadTemple() {
-    const gltf = await loadCachedGLTF(GLTFLoader, CONFIG.assets.model);
+    this._reportProgress(26, 'Loading Krishna Mandir…');
+    const gltf = await loadCachedGLTF(GLTFLoader, CONFIG.assets.model, (ratio) => {
+      this._reportProgress(26 + ratio * 46, 'Loading Krishna Mandir…');
+    });
+    this._reportProgress(76, 'Optimizing temple mesh…');
     const { group: batched, originalDraws, batchedDraws } = buildBatchedStaticGroup(
       THREE,
       gltf.scene,

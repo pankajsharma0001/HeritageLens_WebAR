@@ -10,6 +10,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { AlertTriangle, ArrowLeft, Bird, CloudSun, Compass, Footprints, Loader2, Scan } from 'lucide-react'
 
+import LoadingProgress from '@/components/ui/LoadingProgress'
 import ModeSelect from '@/components/ui/ModeSelect'
 import PigeonGuidePanel from '@/components/tour/PigeonGuidePanel'
 import { tourApi } from '@/services/api'
@@ -41,6 +42,7 @@ export default function VirtualTour() {
   const [hotspotSignal, setHotspotSignal] = useState(null)
   const [sfmOn, setSfmOn] = useState(false)
   const [sfmLoading, setSfmLoading] = useState(false)
+  const [loadProgress, setLoadProgress] = useState({ percent: 20, label: 'Fetching Patan weather…' })
   const [errorMsg, setErrorMsg] = useState('')
 
   function applySessionDefaults(data) {
@@ -53,6 +55,7 @@ export default function VirtualTour() {
 
   function loadTourSession() {
     setPhase('loading-config')
+    setLoadProgress({ percent: 20, label: 'Fetching Patan weather…' })
     setErrorMsg('')
     return tourApi
       .getSessionData()
@@ -131,6 +134,7 @@ export default function VirtualTour() {
   async function handleStartTour() {
     if (!session || !rootRef.current || phase === 'starting') return
     setPhase('starting')
+    setLoadProgress({ percent: 6, label: 'Loading 3D engine…' })
     setErrorMsg('')
 
     try {
@@ -146,6 +150,7 @@ export default function VirtualTour() {
       const { TourController } = await import('@/tour/tour-controller')
 
       const ctrl = new TourController(rootRef.current, {
+        onProgress: (p) => setLoadProgress(p),
         onMoveModeChange: (nextMode) => {
           setMoveMode(nextMode)
           setPreference('tour.moveMode', nextMode)
@@ -171,7 +176,9 @@ export default function VirtualTour() {
       if (session.weather && ctrl.env) {
         ctrl.env.setWeather(session.weather)
       }
+      setLoadProgress({ percent: 97, label: 'Unlocking spatial audio…' })
       await ctrl.unlockAudio()
+      setLoadProgress({ percent: 100, label: 'Entering Patan…' })
       ctrl.start()
 
       setPhase('running')
@@ -272,9 +279,7 @@ export default function VirtualTour() {
             <h1 className="font-serif text-3xl text-brand mb-6">Krishna Mandir</h1>
 
             {phase === 'loading-config' && (
-              <div className="flex items-center justify-center py-4">
-                <Loader2 size={22} className="animate-spin text-brand" aria-label="Loading" />
-              </div>
+              <LoadingProgress percent={loadProgress.percent} label={loadProgress.label} className="py-2" />
             )}
 
             {(phase === 'ready' || phase === 'starting') && (
@@ -341,7 +346,10 @@ export default function VirtualTour() {
                   "
                 >
                   {phase === 'starting' ? (
-                    <Loader2 size={18} className="animate-spin" aria-label="Loading" />
+                    <>
+                      <Loader2 size={18} className="animate-spin" aria-label="Loading" />
+                      <span>Entering… {loadProgress.percent}%</span>
+                    </>
                   ) : (
                     <>
                       <Compass size={17} />
@@ -349,6 +357,10 @@ export default function VirtualTour() {
                     </>
                   )}
                 </button>
+
+                {phase === 'starting' && (
+                  <LoadingProgress percent={loadProgress.percent} label={loadProgress.label} className="mt-4" />
+                )}
               </>
             )}
 
