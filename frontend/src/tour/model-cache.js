@@ -15,20 +15,41 @@ const _gltfPromiseCache = new Map();
 
 /**
  * Load a `.glb` once and share its resolved GLTF object across callers.
+ * Optional `onProgress(ratio)` reports download progress in `[0, 1]`.
  * Callers MUST clone (`gltf.scene.clone(true)` or `skeletonClone(gltf.scene)`)
  * instead of mutating the cached prototype directly.
  */
-export function loadCachedGLTF(GLTFLoader, url) {
+export function loadCachedGLTF(GLTFLoader, url, onProgress) {
   if (!url) return Promise.reject(new Error('Missing model URL'));
-  if (!_gltfPromiseCache.has(url)) {
-    const loader = new GLTFLoader();
-    const p = loader.loadAsync(url).catch((err) => {
+  if (_gltfPromiseCache.has(url)) {
+    const cached = _gltfPromiseCache.get(url);
+    if (onProgress) {
+      cached.then(
+        () => onProgress(1),
+        () => {},
+      );
+    }
+    return cached;
+  }
+  const loader = new GLTFLoader();
+  const p = loader
+    .loadAsync(url, (evt) => {
+      if (!onProgress || !evt) return;
+      const ratio = evt.lengthComputable && evt.total > 0
+        ? evt.loaded / evt.total
+        : Math.min(0.95, (evt.loaded || 0) / (7.7 * 1024 * 1024));
+      onProgress(Math.max(0, Math.min(1, ratio)));
+    })
+    .then((gltf) => {
+      onProgress?.(1);
+      return gltf;
+    })
+    .catch((err) => {
       _gltfPromiseCache.delete(url);
       throw err;
     });
-    _gltfPromiseCache.set(url, p);
-  }
-  return _gltfPromiseCache.get(url);
+  _gltfPromiseCache.set(url, p);
+  return p;
 }
 
 /**

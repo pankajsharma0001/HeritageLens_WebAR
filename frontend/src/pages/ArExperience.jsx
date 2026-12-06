@@ -14,6 +14,7 @@ import { useLocation, useNavigate } from 'react-router-dom'
 import { ArrowLeft, Camera, CloudSun, Loader2, AlertTriangle } from 'lucide-react'
 
 import { ARController } from '@/ar/ar-controller'
+import LoadingProgress from '@/components/ui/LoadingProgress'
 import ModeSelect from '@/components/ui/ModeSelect'
 import { arApi } from '@/services/api'
 import { WEATHER_MODE_OPTIONS } from '@/utils/constants'
@@ -55,6 +56,7 @@ export default function ArExperience() {
     ),
   )
   const [errorMsg, setErrorMsg] = useState('')
+  const [loadProgress, setLoadProgress] = useState({ percent: 20, label: 'Loading AR config…' })
 
   // Fetch backend AR config if the user navigated directly to `/ar`
   useEffect(() => {
@@ -113,6 +115,7 @@ export default function ArExperience() {
   async function handleBeginAR() {
     if (!session?.config || !arRootRef.current || phase === 'starting') return
     setPhase('starting')
+    setLoadProgress({ percent: 8, label: 'Starting WebAR…' })
     setErrorMsg('')
 
     try {
@@ -123,11 +126,16 @@ export default function ArExperience() {
           mode: weatherMode,
         },
       }
-      const ctrl = new ARController(arRootRef.current, configWithMode, session.weather)
+      const ctrl = new ARController(arRootRef.current, configWithMode, session.weather, (p) => {
+        setLoadProgress(p)
+      })
       controllerRef.current = ctrl
       await ctrl.init()
+      setLoadProgress({ percent: 90, label: 'Unlocking audio…' })
       await ctrl.unlockAudio()
+      setLoadProgress({ percent: 94, label: 'Opening camera…' })
       await ctrl.start()
+      setLoadProgress({ percent: 100, label: 'AR Ready!' })
       setPhase('running')
     } catch (err) {
       console.error('[AR start failed]', err)
@@ -186,9 +194,7 @@ export default function ArExperience() {
             <h1 className="font-serif text-3xl text-brand mb-6">{siteTitle}</h1>
 
             {phase === 'loading-config' && (
-              <div className="flex items-center justify-center py-4">
-                <Loader2 size={22} className="animate-spin text-brand" aria-label="Loading" />
-              </div>
+              <LoadingProgress percent={loadProgress.percent} label={loadProgress.label} className="py-2" />
             )}
 
             {(phase === 'ready' || phase === 'starting') && (
@@ -217,7 +223,10 @@ export default function ArExperience() {
                   "
                 >
                   {phase === 'starting' ? (
-                    <Loader2 size={18} className="animate-spin" aria-label="Starting AR" />
+                    <>
+                      <Loader2 size={18} className="animate-spin" aria-label="Starting AR" />
+                      <span>Starting… {loadProgress.percent}%</span>
+                    </>
                   ) : (
                     <>
                       <Camera size={17} />
@@ -225,6 +234,10 @@ export default function ArExperience() {
                     </>
                   )}
                 </button>
+
+                {phase === 'starting' && (
+                  <LoadingProgress percent={loadProgress.percent} label={loadProgress.label} className="mt-4" />
+                )}
               </>
             )}
 

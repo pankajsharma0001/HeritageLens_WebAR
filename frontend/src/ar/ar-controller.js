@@ -14,10 +14,11 @@ import { weatherApi } from '@/services/api'
 import { EvalTelemetry } from '@/utils/eval-telemetry'
 
 export class ARController {
-  constructor(container, config, initialWeather = null) {
+  constructor(container, config, initialWeather = null, onProgress = null) {
     this.container = container
     // Clone shallowly so URL test overrides (?tier=, ?env=) don't mutate caller state.
     this.config = structuredClone(config)
+    this._onProgress = onProgress
     this.audio = new SpatialAudio(this.config)
 
     this._visible = new Set()
@@ -37,7 +38,15 @@ export class ARController {
     }
   }
 
+  _reportProgress(percent, label) {
+    this._onProgress?.({
+      percent: Math.max(0, Math.min(100, Math.round(percent))),
+      label,
+    })
+  }
+
   async init() {
+    this._reportProgress(12, 'Loading AR tracker…')
     const { THREE, GLTFLoader, RoomEnvironment, MindARThree } = await loadARDependencies()
     this.THREE = THREE
 
@@ -68,6 +77,7 @@ export class ARController {
     this._applyUrlOverrides()
     this.q = this._detectQuality()
 
+    this._reportProgress(28, 'Preparing MindAR…')
     const { tracking, rig, markers, assets } = this.config
     this.mindar = new MindARThree({
       container: this.container,
@@ -128,6 +138,7 @@ export class ARController {
     this._setupLights()
     this._setupAnchors()
     await this._loadTemple(GLTFLoader)
+    this._reportProgress(84, 'Setting up spatial audio…')
     this.audio.init()
 
     return this
@@ -248,7 +259,15 @@ export class ARController {
     this.templeGroup.visible = false
     this.scene.add(this.templeGroup)
 
-    const gltf = await loader.loadAsync(this.config.assets.model)
+    this._reportProgress(35, 'Loading Krishna Mandir…')
+    const gltf = await loader.loadAsync(this.config.assets.model, (evt) => {
+      if (!evt) return
+      const ratio = evt.lengthComputable && evt.total > 0
+        ? evt.loaded / evt.total
+        : Math.min(0.95, (evt.loaded || 0) / (7.7 * 1024 * 1024))
+      this._reportProgress(35 + Math.max(0, Math.min(1, ratio)) * 43, 'Loading Krishna Mandir…')
+    })
+    this._reportProgress(80, 'Preparing temple geometry…')
     const model = gltf.scene
 
     const rawBox = new THREE.Box3().setFromObject(model)
