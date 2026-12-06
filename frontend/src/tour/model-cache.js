@@ -54,6 +54,77 @@ export function downshiftMaterialForLowTier(THREE, mat) {
 }
 
 /**
+ * Copy a BufferAttribute (including InterleavedBufferAttribute or normalized
+ * Int8/Int16/Uint16 quantized attributes from `KHR_mesh_quantization`) into a
+ * fresh tightly-packed Float32Array BufferAttribute so `applyMatrix4` and mesh
+ * merging never overflow integer arrays or misread interleaved strides.
+ */
+function toFloat32Attribute(THREE, attr) {
+  const { count, itemSize } = attr;
+  const out = new Float32Array(count * itemSize);
+  if (attr.array instanceof Float32Array && !attr.isInterleavedBufferAttribute && !attr.normalized) {
+    out.set(attr.array);
+  } else {
+    for (let i = 0; i < count; i++) {
+      const base = i * itemSize;
+      out[base] = attr.getX(i);
+      if (itemSize > 1) out[base + 1] = attr.getY(i);
+      if (itemSize > 2) out[base + 2] = attr.getZ(i);
+      if (itemSize > 3) out[base + 3] = attr.getW(i);
+    }
+  }
+  return new THREE.BufferAttribute(out, itemSize, false);
+}
+
+/**
+ * Clone a geometry into unpacked Float32 attributes (safe for quantized and
+ * interleaved GLBs) and bake `matrixWorld` into world space.
+ */
+function cloneAndBakeWorld(THREE, geometry, matrixWorld, stripTangent = false) {
+  const baked = new THREE.BufferGeometry();
+  for (const name of Object.keys(geometry.attributes)) {
+    if (stripTangent && name === 'tangent') continue;
+    baked.setAttribute(name, toFloat32Attribute(THREE, geometry.attributes[name]));
+  }
+  if (geometry.index) {
+    baked.setIndex(geometry.index.clone());
+  }
+  baked.applyMatrix4(matrixWorld);
+
+  // If a Blender node had negative mirrored scale, flip triangle winding so faces stay outward.
+  if (matrixWorld.determinant() < 0) {
+    if (baked.index) {
+      const idx = baked.index.array;
+      for (let i = 0; i + 2 < idx.length; i += 3) {
+        const tmp = idx[i + 1];
+        idx[i + 1] = idx[i + 2];
+        idx[i + 2] = tmp;
+      }
+      baked.index.needsUpdate = true;
+    } else {
+      const pos = baked.attributes.position;
+      const nrm = baked.attributes.normal;
+      const uv = baked.attributes.uv;
+      for (let i = 0; i + 2 < pos.count; i += 3) {
+        for (const a of [pos, nrm, uv]) {
+          if (!a) continue;
+          for (let c = 0; c < a.itemSize; c++) {
+            const p1 = (i + 1) * a.itemSize + c;
+            const p2 = (i + 2) * a.itemSize + c;
+            const tmp = a.array[p1];
+            a.array[p1] = a.array[p2];
+            a.array[p2] = tmp;
+          }
+          a.needsUpdate = true;
+        }
+      }
+    }
+  }
+
+  return baked;
+}
+
+/**
  * Merge an array of compatible BufferGeometries (all already baked into world
  * space) into one draw-call-efficient BufferGeometry.
  */
@@ -82,13 +153,15 @@ function mergeBakedGeometries(THREE, geoms) {
     let offset = 0;
     for (const g of geoms) {
       const attr = g.attributes[name];
-      if (attr.array instanceof Float32Array && !attr.isInterleavedBufferAttribute) {
+      if (attr.array instanceof Float32Array && !attr.isInterleavedBufferAttribute && !attr.normalized) {
         out.set(attr.array, offset);
       } else {
         for (let i = 0; i < attr.count; i++) {
-          for (let c = 0; c < itemSize; c++) {
-            out[offset + i * itemSize + c] = attr.array[i * itemSize + c];
-          }
+          const base = offset + i * itemSize;
+          out[base] = attr.getX(i);
+          if (itemSize > 1) out[base + 1] = attr.getY(i);
+          if (itemSize > 2) out[base + 2] = attr.getZ(i);
+          if (itemSize > 3) out[base + 3] = attr.getW(i);
         }
       }
       offset += attr.count * itemSize;
@@ -149,14 +222,8 @@ export function buildBatchedStaticGroup(THREE, sourceScene, { lowTier = false } 
       if (mat.emissiveMap) mat.emissiveMap.anisotropy = 1;
     }
 
-    // Bake node's world transform into a non-indexed or indexed copy
-    const cloned = obj.geometry.clone();
-    cloned.applyMatrix4(obj.matrixWorld);
-
-    // Strip tangent / unused UV channels on low tier where normalMap isn't used
-    if (lowTier) {
-      if (cloned.attributes.tangent) cloned.deleteAttribute('tangent');
-    }
+    // Unpack quantized/interleaved attributes to Float32 and bake world transform safely
+    const cloned = cloneAndBakeWorld(THREE, obj.geometry, obj.matrixWorld, lowTier);
 
     if (!buckets.has(mat)) buckets.set(mat, []);
     buckets.get(mat).push(cloned);
