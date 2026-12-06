@@ -12,6 +12,8 @@ import { AlertTriangle, ArrowLeft, Bird, CloudSun, Compass, Footprints, Loader2,
 
 import LoadingProgress from '@/components/ui/LoadingProgress'
 import ModeSelect from '@/components/ui/ModeSelect'
+import WeatherSimulator from '@/components/ui/WeatherSimulator'
+import { isSimulatorEnabled } from '@/ar/sim-weather'
 import PigeonGuidePanel from '@/components/tour/PigeonGuidePanel'
 import { tourApi } from '@/services/api'
 import { setTourRuntimeConfig } from '@/tour/runtime-config'
@@ -256,6 +258,16 @@ export default function VirtualTour() {
             onMoveModeChange={handleMoveModeChange}
           />
         </>
+      )}
+
+      {/* Weather simulator (dev builds or ?sim) — only meaningful in Live Patan Weather mode */}
+      {isSimulatorEnabled() && (
+        <WeatherSimulator
+          controllerRef={controllerRef}
+          placement="top-right"
+          canLockClouds
+          active={phase === 'running' && weatherMode === 'realtime'}
+        />
       )}
 
       {/* Pre-start / loading / error overlay */}

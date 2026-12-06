@@ -46,16 +46,70 @@ const mixHex = (hexA, hexB, t) => {
 
 let _staticWeatherCache = null
 
+// Same variable lists as backend/routes/weather.js. The extended request feeds the
+// live sky (cloud layers, wind, precipitation, visibility…); if Open-Meteo rejects
+// any variable we retry with the basic four so the weather mode never breaks.
+const OM_BASIC_VARS = ['temperature_2m', 'is_day', 'cloud_cover', 'weather_code']
+const OM_EXTENDED_VARS = [
+  ...OM_BASIC_VARS,
+  'relative_humidity_2m', 'dew_point_2m', 'pressure_msl',
+  'precipitation', 'rain', 'showers', 'snowfall',
+  'cloud_cover_low', 'cloud_cover_mid', 'cloud_cover_high',
+  'wind_speed_10m', 'wind_direction_10m', 'wind_gusts_10m',
+  'visibility', 'cape',
+  'direct_radiation', 'diffuse_radiation',
+]
+const omNum = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null)
+const omPct = (v) => (omNum(v) == null ? null : clamp01(v / 100))
+
+async function fetchOpenMeteoCurrent(vars) {
+  const url =
+    'https://api.open-meteo.com/v1/forecast?latitude=27.6727&longitude=85.3253'
+    + `&current=${vars.join(',')}&timezone=Asia%2FKathmandu`
+  const res = await fetch(url, { signal: AbortSignal.timeout ? AbortSignal.timeout(7000) : undefined })
+  if (!res.ok) throw new Error(`Open-Meteo HTTP ${res.status}`)
+  return res.json()
+}
+
+/** Raw live-sky inputs in explicit units (identical to backend/routes/weather.js buildRaw). */
+function buildRawWeather(cur, extended) {
+  return {
+    extended,
+    observedAt: cur.time ?? null,
+    weatherCode: omNum(cur.weather_code),
+    temperatureC: omNum(cur.temperature_2m),
+    humidityPct: omNum(cur.relative_humidity_2m),
+    dewPointC: omNum(cur.dew_point_2m),
+    pressureHpa: omNum(cur.pressure_msl),
+    cloudLow: omPct(cur.cloud_cover_low),
+    cloudMid: omPct(cur.cloud_cover_mid),
+    cloudHigh: omPct(cur.cloud_cover_high),
+    precipMm: omNum(cur.precipitation),
+    rainMm: omNum(cur.rain),
+    showersMm: omNum(cur.showers),
+    snowfallCm: omNum(cur.snowfall),
+    windKmh: omNum(cur.wind_speed_10m),
+    windDirDeg: omNum(cur.wind_direction_10m),
+    gustKmh: omNum(cur.wind_gusts_10m),
+    visibilityM: omNum(cur.visibility),
+    capeJkg: omNum(cur.cape),
+    directRadiationWm2: omNum(cur.direct_radiation),
+    diffuseRadiationWm2: omNum(cur.diffuse_radiation),
+  }
+}
+
 async function fetchDirectOpenMeteo() {
   if (_staticWeatherCache && Date.now() - _staticWeatherCache.ts < 600000) {
     return { ..._staticWeatherCache.data, cached: true }
   }
-  const url =
-    'https://api.open-meteo.com/v1/forecast?latitude=27.6727&longitude=85.3253'
-    + '&current=temperature_2m,is_day,cloud_cover,weather_code&timezone=Asia%2FKathmandu'
-  const res = await fetch(url, { signal: AbortSignal.timeout ? AbortSignal.timeout(7000) : undefined })
-  if (!res.ok) throw new Error(`Open-Meteo HTTP ${res.status}`)
-  const json = await res.json()
+  let json
+  let extended = true
+  try {
+    json = await fetchOpenMeteoCurrent(OM_EXTENDED_VARS)
+  } catch {
+    extended = false
+    json = await fetchOpenMeteoCurrent(OM_BASIC_VARS)
+  }
   const cur = json.current ?? {}
   const isDay = cur.is_day === 1
   const cloud = clamp01((cur.cloud_cover ?? 0) / 100)
@@ -86,8 +140,9 @@ async function fetchDirectOpenMeteo() {
         audioToneFactor: precip ? 0.7 : 1.0,
       }
 
-  _staticWeatherCache = { data, ts: Date.now() }
-  return data
+  const merged = { ...data, ...buildRawWeather(cur, extended) }
+  _staticWeatherCache = { data: merged, ts: Date.now() }
+  return merged
 }
 
 async function fetchStaticJson(relPath) {

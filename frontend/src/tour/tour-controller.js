@@ -28,6 +28,8 @@ import { CONFIG, TOUR_CONFIG } from './runtime-config.js';
 import { TourNavigation } from './tour-navigation.js';
 import { weatherApi } from '@/services/api';
 import { SpatialAudio } from '@/ar/spatial-audio';
+
+const LIVE_TICK_MS = 60 * 1000; // how often the live sky re-reads the clock
 import { ARWalk } from './tour-ar.js';
 import { TourLife } from './tour-life.js';
 import { PigeonGuide } from './pigeon-guide.js';
@@ -120,6 +122,9 @@ export class TourController {
       { ambient: this.ambient, sun: this.sun }, this.audio,
     );
     this.env.build();
+    // Keep the distance fog in step with the sky (colour from the horizon; in the
+    // live sky, haze/mist also pulls the far plane in).
+    this.env.onLook = (p) => this._syncFog(p);
     this._sky = this.env.sky;       // kept for tour-ar.js (hides sky/ground in AR walk)
     this._ground = this.env.ground;
     if (this.scene.fog) {
@@ -294,7 +299,7 @@ export class TourController {
     if (this.env && this.env._mode() === 'realtime') {
       this._refreshWeather();
       if (!this._weatherTimer) {
-        this._weatherTimer = setInterval(() => this._refreshWeather(), CONFIG.weather.refreshMs);
+        this._weatherTimer = setInterval(() => this._liveTick(), LIVE_TICK_MS);
       }
     }
 
@@ -305,6 +310,7 @@ export class TourController {
     this._running = false;
     if (this._raf) cancelAnimationFrame(this._raf);
     if (this._weatherTimer) { clearInterval(this._weatherTimer); this._weatherTimer = null; }
+    if (this.env && this.env.cancelLive) this.env.cancelLive();
   }
 
   /* ===================================================================== Build */
@@ -446,14 +452,66 @@ export class TourController {
   }
 
   // [WEATHER] Live weather → environment (only in 'realtime' mode, like WebAR).
+  /** Distance fog follows the sky colour; live haze/mist shortens the view distance. */
+  _syncFog(p) {
+    const fog = this.scene && this.scene.fog;
+    if (!fog || !p) return;
+    if (p.skyHorizon) fog.color.set(p.skyHorizon);
+    const haze = (p.live && p.live.haze) || 0;
+    const near = TOUR_CONFIG.scene.templeHeight * 6;
+    const baseFar = TOUR_CONFIG.camera.far * 0.9;
+    fog.far = Math.max(near + 20, baseFar * (1 - 0.8 * haze));
+  }
+
+  /**
+   * Weather simulator hook. `sim` = { weather, date, audioToneFactor } shows that
+   * weather at that Patan time instead of the real feed; `null` returns to live.
+   * Only affects 'Live Patan Weather' mode.
+   */
+  setSimulation(sim) {
+    if (!this.env) return;
+    this.env.setSimulation(sim);
+    if (sim) {
+      if (this.audio && sim.audioToneFactor != null) this.audio.setToneFactor(sim.audioToneFactor);
+    } else if (this.env._mode() === 'realtime') {
+      this._lastWeatherAt = 0; // back to the real feed: refresh right away
+      this._refreshWeather();
+    }
+  }
+
+  /**
+   * Testing aid (used by the weather simulator): stop the FPS governor from
+   * degrading the sky, and put clouds at full detail, so every cloud and weather
+   * effect can be seen even on a slow device. The HUD (?hud) still shows the real FPS.
+   */
+  setPerfLock(lock) {
+    this._govLock = !!lock;
+    if (lock && this.env) {
+      this.env.cloudsOn();
+      while (this.env.hardenSky()) { /* raise to full cloud detail */ }
+    }
+  }
+
+  /** Once a minute: move the sun/moon; fetch fresh weather when it is due. */
+  _liveTick() {
+    if (!this._running || !this.env || this.env._mode() !== 'realtime') return;
+    const every = CONFIG.weather.refreshMs;
+    if (!this.env._sim && Date.now() - (this._lastWeatherAt || 0) >= every) this._refreshWeather();
+    else this.env.applyLive(true);
+  }
+
   async _refreshWeather() {
+    const every = CONFIG.weather.refreshMs;
     try {
-      const w = await weatherApi.get(); // { isDay, cloud, precip, audioToneFactor, ... }
-      if (this.env) this.env.setWeather(w);
-      if (this.audio && w.audioToneFactor != null) this.audio.setToneFactor(w.audioToneFactor);
-      if (this.scene.fog) this.scene.fog.color.copy(new THREE.Color(this.env.resolvePreset().skyHorizon || '#80caf8'));
+      const w = await weatherApi.get(); // raw live-sky inputs + legacy { isDay, cloud, precip, audioToneFactor }
+      this._lastWeatherAt = Date.now();
+      if (this.env) this.env.setWeather(w); // re-applies the look (eased)
+      if (this.audio && w.audioToneFactor != null && !this.env._sim) this.audio.setToneFactor(w.audioToneFactor);
       console.info('[tour] live weather applied');
     } catch (err) {
+      // Retry in ~2 min instead of waiting a full cycle; still advance the sun.
+      this._lastWeatherAt = Date.now() - every + 2 * 60 * 1000;
+      if (this.env) this.env.applyLive(true);
       console.warn('[tour] live weather unavailable, keeping current style:', err.message);
     }
   }
@@ -644,6 +702,7 @@ export class TourController {
     if (now - this._lastGov < 700) return; // adjust at most ~1.4×/sec
     this._lastGov = now;
     const fps = this._fpsSamples.length;
+    if (this._govLock) return; // testing: keep clouds on whatever the frame rate
     const target = CONFIG.quality.targetFps || 55;
 
     // [WEATHER] Same ordered LOD ladder as WebAR, so the procedural cloud sky
@@ -716,11 +775,14 @@ export class TourController {
     if (mode === 'realtime') {
       this._refreshWeather();
       if (!this._weatherTimer) {
-        this._weatherTimer = setInterval(() => this._refreshWeather(), CONFIG.weather.refreshMs);
+        this._weatherTimer = setInterval(() => this._liveTick(), LIVE_TICK_MS);
       }
-    } else if (this._weatherTimer) {
-      clearInterval(this._weatherTimer);
-      this._weatherTimer = null;
+    } else {
+      if (this._weatherTimer) {
+        clearInterval(this._weatherTimer);
+        this._weatherTimer = null;
+      }
+      if (this.env) this.env.cancelLive();
     }
   }
 

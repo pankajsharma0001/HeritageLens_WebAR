@@ -16,6 +16,8 @@ import { ArrowLeft, Camera, CloudSun, Loader2, AlertTriangle } from 'lucide-reac
 import { ARController } from '@/ar/ar-controller'
 import LoadingProgress from '@/components/ui/LoadingProgress'
 import ModeSelect from '@/components/ui/ModeSelect'
+import WeatherSimulator from '@/components/ui/WeatherSimulator'
+import { isSimulatorEnabled } from '@/ar/sim-weather'
 import { arApi } from '@/services/api'
 import { WEATHER_MODE_OPTIONS } from '@/utils/constants'
 import { getPreference, setPreference } from '@/utils/preferences'
@@ -185,6 +187,14 @@ export default function ArExperience() {
             icon={CloudSun}
           />
         </div>
+      )}
+
+      {/* Weather simulator (dev builds or ?sim) — only meaningful in Live Patan Weather mode */}
+      {isSimulatorEnabled() && (
+        <WeatherSimulator
+          controllerRef={controllerRef}
+          active={phase === 'running' && weatherMode === 'realtime'}
+        />
       )}
 
       {/* Pre-start / loading / error overlay (hides once AR camera is running) */}
