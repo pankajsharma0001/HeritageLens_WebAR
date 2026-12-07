@@ -1031,6 +1031,25 @@ export class ARController {
       this.audio.stopNight()
     }
 
+    // Play walking sound when the user physically moves while the temple is tracked.
+    if (this.audio) {
+      if (markerVisible && this._hasPose) {
+        if (!this._prevWalkSmPos) {
+          this._prevWalkSmPos = this._smPos.clone()
+        } else {
+          const dist = Math.max(this._smPos.length(), 1e-3)
+          const relSpeed = this._smPos.distanceTo(this._prevWalkSmPos) / (dist * Math.max(dt, 1e-3))
+          this._prevWalkSmPos.copy(this._smPos)
+          const threshold = this.audio.isWalking() ? 0.06 : 0.14
+          const walkVol = aCfg.walkBaseVolume ?? 0.75
+          this.audio.updateWalking(relSpeed > threshold, dt, walkVol)
+        }
+      } else {
+        this._prevWalkSmPos = null
+        this.audio.stopWalk()
+      }
+    }
+
     this.renderer.render(this.scene, this.camera)
 
     if (this.evalTelemetry?.enabled) {

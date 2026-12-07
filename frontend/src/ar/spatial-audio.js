@@ -13,6 +13,7 @@ export class SpatialAudio {
     this._started = false
     this._ready = false
     this._disposed = false
+    this._walkIdleSec = 0
   }
 
   init() {
@@ -219,6 +220,79 @@ export class SpatialAudio {
     }
   }
 
+  /** True while the looping footstep/walking audio is actively playing. */
+  isWalking() {
+    return !!(this._walkEl && !this._walkEl.paused)
+  }
+
+  /** Start the looping walking sound effect (safe if `walk.mp3` is missing). */
+  startWalk() {
+    if (this._disposed) return
+    try {
+      const src = this.config.assets?.walkAudio || '/assets/audio/walk.mp3'
+      if (!src) return
+      if (!this._walkEl) {
+        this._walkEl = new Audio(src)
+        this._walkEl.loop = true
+        this._walkEl.preload = 'auto'
+        this._walkEl.addEventListener('error', () => {})
+        if (this.ctx) {
+          try {
+            this._walkSrc = this.ctx.createMediaElementSource(this._walkEl)
+            this._walkGain = this.ctx.createGain()
+            this._walkGain.gain.value = 0
+            this._walkSrc.connect(this._walkGain)
+            this._walkGain.connect(this.ctx.destination)
+          } catch {
+            this._walkGain = null
+          }
+        }
+      }
+      if (this._walkEl.paused) {
+        this._walkEl.play()?.catch(() => {})
+      }
+    } catch {}
+  }
+
+  /** Pause the walking sound immediately when movement stops. */
+  stopWalk() {
+    this._walkIdleSec = 0
+    try {
+      if (this._walkEl && !this._walkEl.paused) {
+        this._walkEl.pause()
+        this._walkEl.currentTime = 0
+      }
+    } catch {}
+  }
+
+  setWalkVolume(v) {
+    const val = Math.min(1, Math.max(0, v))
+    if (this._walkGain && this.ctx) {
+      this._walkGain.gain.setTargetAtTime(val, this.ctx.currentTime, 0.06)
+    } else if (this._walkEl) {
+      this._walkEl.volume = val
+    }
+  }
+
+  /**
+   * Shared frame helper for AR and Virtual Tour: starts walking audio while
+   * `isMoving` is true, and stops it after a brief 140ms idle grace period so
+   * short tracking/stepping gaps do not stutter.
+   */
+  updateWalking(isMoving, dt, volume = 0.75) {
+    if (this._disposed) return
+    if (isMoving) {
+      this._walkIdleSec = 0
+      this.startWalk()
+      this.setWalkVolume(volume)
+    } else if (this.isWalking()) {
+      this._walkIdleSec += Math.max(0, dt)
+      if (this._walkIdleSec >= 0.14) {
+        this.stopWalk()
+      }
+    }
+  }
+
   mute() {
     if (this.masterGain && this.ctx) {
       this.masterGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.15)
@@ -254,11 +328,13 @@ export class SpatialAudio {
     this.stopRain()
     this.stopThunder()
     this.stopNight()
+    this.stopWalk()
     this.mute()
 
     this._teardownElement(this.mediaEl)
     this._teardownElement(this._rainEl)
     this._teardownElement(this._nightEl)
+    this._teardownElement(this._walkEl)
     if (this._thunderPool) {
       for (const el of this._thunderPool) this._teardownElement(el)
       this._thunderPool = null

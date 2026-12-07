@@ -252,6 +252,7 @@ export class TourController {
       this.audio.stopRain();
       this.audio.stopNight();
       this.audio.stopThunder();
+      this.audio.stopWalk();
     } catch { /* ignore */ }
     try {
       if (this.audio.ctx && this.audio.ctx.state === 'running') this.audio.ctx.suspend();
@@ -681,6 +682,21 @@ export class TourController {
     if (this.nav && this.nav.move.index !== this._lastWaypointIdx) {
       this._lastWaypointIdx = this.nav.move.index;
       this._onWaypointChange?.(this._lastWaypointIdx);
+    }
+
+    // Play walking sound while the user is moving across the plaza; stop when idle.
+    if (this.audio) {
+      const pos = this.camera.position;
+      if (!this._prevWalkPos) {
+        this._prevWalkPos = pos.clone();
+      } else {
+        const horizDist = Math.hypot(pos.x - this._prevWalkPos.x, pos.z - this._prevWalkPos.z);
+        const speed = horizDist / Math.max(dt, 1e-3);
+        this._prevWalkPos.copy(pos);
+        const threshold = this.audio.isWalking() ? 0.18 : 0.4;
+        const walkVol = CONFIG.audio?.walkBaseVolume ?? 0.75;
+        this.audio.updateWalking(speed > threshold, dt, walkVol);
+      }
     }
 
     // Living scene (pigeons/people) — flee/stroll relative to the viewer.

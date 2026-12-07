@@ -18,6 +18,7 @@ export const APP_CONFIG = Object.freeze({
     thunderAudio: '/assets/audio/thunder.mp3',
     rainAudio: '/assets/audio/rain.mp3',
     nightAudio: '/assets/audio/night.mp3',
+    walkAudio: '/assets/audio/walk.mp3',
   },
 
   /* --------------------------------------------------------------- Quality */
@@ -168,6 +169,7 @@ export const APP_CONFIG = Object.freeze({
     silenceDistance: 3000,
     rainBaseVolume: 0.9,
     nightBaseVolume: 0.8,
+    walkBaseVolume: 0.75,
     debugDistance: false,
   },
 
