@@ -34,14 +34,10 @@ export function loadCachedGLTF(GLTFLoader, url, onProgress) {
     return cached;
   }
   const loader = new GLTFLoader();
-  const p = loader
-    .loadAsync(url, (evt) => {
-      if (!onProgress || !evt) return;
-      const ratio = evt.lengthComputable && evt.total > 0
-        ? evt.loaded / evt.total
-        : Math.min(0.95, (evt.loaded || 0) / (7.7 * 1024 * 1024));
-      onProgress(Math.max(0, Math.min(1, ratio)));
-    })
+  const p = fetchBinary(url, (ratio) => {
+    onProgress?.(Math.max(0, Math.min(0.92, ratio * 0.92)));
+  })
+    .then((buf) => loader.parseAsync(buf, ''))
     .then((gltf) => {
       onProgress?.(1);
       return gltf;
@@ -219,7 +215,7 @@ function mergeBakedGeometries(THREE, geoms) {
  *
  * Returns a brand-new lightweight THREE.Group ready to place in the scene.
  */
-export function buildBatchedStaticGroup(THREE, sourceScene, { lowTier = false } = {}) {
+export function buildBatchedStaticGroup(THREE, sourceScene, { lowTier = false, enableShadows = false } = {}) {
   sourceScene.updateMatrixWorld(true);
 
   const buckets = new Map(); // material → BufferGeometry[]
@@ -267,8 +263,8 @@ export function buildBatchedStaticGroup(THREE, sourceScene, { lowTier = false } 
         // Dispose intermediate clones (except when length === 1 and merged === groupList[0])
         if (groupList.length > 1) groupList.forEach((g) => g.dispose());
         const mesh = new THREE.Mesh(merged, mat);
-        mesh.castShadow = false;
-        mesh.receiveShadow = false;
+        mesh.castShadow = enableShadows;
+        mesh.receiveShadow = enableShadows;
         mesh.frustumCulled = true;
         mesh.matrixAutoUpdate = false;
         mesh.updateMatrix();
@@ -277,8 +273,8 @@ export function buildBatchedStaticGroup(THREE, sourceScene, { lowTier = false } 
       } else {
         for (const g of groupList) {
           const mesh = new THREE.Mesh(g, mat);
-          mesh.castShadow = false;
-          mesh.receiveShadow = false;
+          mesh.castShadow = enableShadows;
+          mesh.receiveShadow = enableShadows;
           mesh.frustumCulled = true;
           mesh.matrixAutoUpdate = false;
           mesh.updateMatrix();

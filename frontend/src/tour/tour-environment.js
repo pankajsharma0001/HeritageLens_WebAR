@@ -36,7 +36,6 @@ import {
   buildLivePreset, describeWeather, isNightAt, tweenPreset, applyPrecipUniforms, snapshotRain,
   DEFAULT_CLOUD_DRIFT, DEFAULT_CIRRUS_DRIFT, PATAN,
 } from '@/ar/sky-model';
-import { assetUrl } from '@/utils/assetUrl';
 
 const { THREE } = await loadTourDependencies();
 
@@ -438,13 +437,12 @@ export class TourEnvironment {
 
   _buildGround() {
     const far = (TOUR_CONFIG.camera && TOUR_CONFIG.camera.far) || 400;
-    const groundRadius = far * 0.4; // < sky dome (far*0.95); haze fades its far rim
+    const groundRadius = far * 0.4; // < sky dome (far*0.95); scene fog blends far edge cleanly
     const groundMat = createGroundMaterial(THREE, {
       tileSize: GROUND_TILE,
       radius: groundRadius,
-      hazeStart: 0.90,
-      hazeEnd: 0.99,
-      fog: false,
+      fog: true,
+      lowTier: this._tier === 'low',
     });
 
     const ground = new THREE.Mesh(
@@ -453,10 +451,12 @@ export class TourEnvironment {
     );
     ground.rotation.x = -Math.PI / 2;
     ground.position.y = -0.02;
+    ground.receiveShadow = this._tier !== 'low';
     ground.matrixAutoUpdate = false;
     ground.updateMatrix();
     this.scene.add(ground);
     this.ground = ground;
+    this._wetness = this.rainWanted() ? 0.92 : 0.0;
   }
 
   _buildRain() {
@@ -630,6 +630,19 @@ export class TourEnvironment {
       su.cirrusDrift.value.x += hv[0] * k; su.cirrusDrift.value.y += hv[1] * k; su.cirrusDrift.value.z += hv[2] * k;
     }
     if (this._rainMat) this._rainMat.uniforms.time.value = now;
+
+    // Smoothly ramp live brick courtyard wetness & expanding puddle ripples
+    const rainActive = this.rainWanted();
+    const rainScale = rainActive ? this._rainAudioScale() : 0.0;
+    const targetWet = rainActive ? Math.min(1.0, 0.62 + rainScale * 0.42) : 0.0;
+    const wetRate = rainActive ? 0.45 : 0.18;
+    this._wetness = (this._wetness ?? 0) + (targetWet - (this._wetness ?? 0)) * (1 - Math.exp(-wetRate * Math.min(dt, 0.25)));
+    const wu = this.ground?.material?.userData?.wetUniforms;
+    if (wu) {
+      wu.uWetness.value = this._wetness;
+      wu.uRainStrength.value = rainActive ? Math.max(0.25, Math.min(1.0, rainScale)) : 0.0;
+      wu.uTime.value = now;
+    }
 
     const rainCfg = CONFIG.environment.rain;
     const stormActive = this.rain && this.rain.visible;

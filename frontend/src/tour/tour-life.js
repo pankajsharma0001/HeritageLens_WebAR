@@ -439,6 +439,25 @@ export class TourLife {
   }
 
   /**
+   * Flush ground pigeons near an event (such as ringing the bronze Ghanta bell)
+   * into dramatic staggered flight across the courtyard.
+   */
+  startleNear(worldPos, radius = 12) {
+    if (!this.ready || !worldPos) return;
+    const r2 = radius * radius;
+    const tmp = this._dir;
+    for (const pg of this.pigeons) {
+      if (pg.state === 'crouch' || pg.state === 'takeoff' || pg.state === 'fly' || pg.state === 'land') continue;
+      const d2 = pg.group.position.distanceToSquared(worldPos);
+      if (d2 <= r2) {
+        tmp.copy(worldPos);
+        pg.startleDelay = 0.04 + Math.sqrt(d2) * 0.045 + Math.random() * 0.12;
+        pg.startleThreat.copy(tmp);
+      }
+    }
+  }
+
+  /**
    * Launch a pigeon into flight (starting with a brief natural spring crouch)
    * and optionally startle nearby ground birds in a staggered mini-flock wave.
    */

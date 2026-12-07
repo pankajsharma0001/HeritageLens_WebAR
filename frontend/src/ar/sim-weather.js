@@ -14,12 +14,12 @@ import { isNightAt, PATAN } from './sky-model.js'
 
 const PATAN_UTC_OFFSET_H = 5.75 // Nepal Standard Time, UTC+5:45
 
-/** True in dev builds, or when the page URL contains ?sim (e.g. /ar?sim=1). */
+/** True only when the page URL explicitly contains ?sim (e.g. /ar?sim=1). */
 export function isSimulatorEnabled() {
   try {
-    return !!import.meta.env.DEV || new URLSearchParams(window.location.search).has('sim')
+    return new URLSearchParams(window.location.search).has('sim')
   } catch {
-    return false // not in a browser / no import.meta.env (e.g. unit tests)
+    return false
   }
 }
 

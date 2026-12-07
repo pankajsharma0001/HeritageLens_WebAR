@@ -40,6 +40,9 @@ import { TourHotspots } from './tour-hotspots.js';
 import { EvalTelemetry } from '@/utils/eval-telemetry';
 import { assetUrl } from '@/utils/assetUrl';
 import { buildBatchedStaticGroup, loadCachedGLTF } from './model-cache.js';
+import { enhanceTempleMaterials, createContactShadowPlane } from '@/utils/pbr-enhancer';
+import { TourAtmosphereProps } from './tour-atmosphere-props.js';
+import { SIM_DEFAULTS, buildSim } from '@/ar/sim-weather';
 
 export class TourController {
   constructor(container, { onExit, onMoveModeChange, onGuideTap, onGuideStatus, onWaypointChange, onHotspotSelect, onProgress } = {}) {
@@ -202,6 +205,15 @@ export class TourController {
       );
     }
 
+    // Diyo evening oil lamps + interactive bronze Ghanta courtyard bell
+    this.atmosphere = new TourAtmosphereProps(THREE, this.scene, this.camera, this.renderer.domElement, {
+      templeGroup: this._temple,
+      templeBox: this._templeBox,
+      audioCtx: this.audio?.ctx || null,
+      lowTier: this._tier === 'low',
+      onRing: (bellPos) => this.life?.startleNear(bellPos, 14),
+    });
+
     // [SURROUNDINGS] Optional surrounding temples — tour-only, isolated in
     // tour-surroundings.js. Gated by config + ?surroundings=0. spawn() is async
     // and intentionally NOT awaited so a slow model never delays tour start.
@@ -267,6 +279,7 @@ export class TourController {
       if (this.audio?.ctx) this.pigeonAudio.setContext(this.audio.ctx);
       await this.pigeonAudio.unlock();
     }
+    this.atmosphere?.setAudioContext(this.audio?.ctx || null);
     if (TOUR_CONFIG.look.tiltEnabled && this.nav) {
       const ok = await this.nav.enableTilt();
       this._setLookLabel(ok ? 'Tilt' : 'Drag');
@@ -362,6 +375,10 @@ export class TourController {
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 0.95;
+    if (!isLow) {
+      renderer.shadowMap.enabled = true;
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    }
     this.container.appendChild(renderer.domElement);
     this.renderer = renderer;
   }
@@ -376,7 +393,8 @@ export class TourController {
 
     if (TOUR_CONFIG.scene.fogEnabled) {
       const horizon = new THREE.Color(this._preset().skyHorizon || '#80caf8');
-      this.scene.fog = new THREE.Fog(horizon, TOUR_CONFIG.scene.templeHeight * 6, TOUR_CONFIG.camera.far * 0.9);
+      const groundRadius = (cam.far || 400) * 0.4;
+      this.scene.fog = new THREE.Fog(horizon, 48, groundRadius * 0.96);
     }
 
     // Skip expensive PMREM environment cubemap on low-end GPUs (replaced by richer hemisphere fill)
@@ -393,6 +411,20 @@ export class TourController {
     this.sun = new THREE.DirectionalLight(new THREE.Color(p.lightColor || '#fff7e6'), p.lightIntensity ?? 1.3);
     const d = p.lightDir || [0.35, 0.55, 0.4];
     this.sun.position.set(d[0], Math.max(0.1, d[1]), d[2]).multiplyScalar(50);
+    if (this._tier !== 'low') {
+      this.sun.castShadow = true;
+      const sm = this._tier === 'high' ? 2048 : 1024;
+      this.sun.shadow.mapSize.set(sm, sm);
+      this.sun.shadow.camera.near = 2;
+      this.sun.shadow.camera.far = 115;
+      const ext = 16;
+      this.sun.shadow.camera.left = -ext;
+      this.sun.shadow.camera.right = ext;
+      this.sun.shadow.camera.top = ext;
+      this.sun.shadow.camera.bottom = -ext;
+      this.sun.shadow.bias = -0.00045;
+      this.sun.shadow.normalBias = 0.032;
+    }
     // Slightly stronger cheap hemisphere fill on low tier to compensate for skipped PMREM IBL
     this.hemi = new THREE.HemisphereLight(0xbfd4ff, 0x4a3f35, this._tier === 'low' ? 0.65 : 0.35);
     this.scene.add(this.ambient, this.sun, this.hemi);
@@ -407,7 +439,7 @@ export class TourController {
     const { group: batched, originalDraws, batchedDraws } = buildBatchedStaticGroup(
       THREE,
       gltf.scene,
-      { lowTier: this._tier === 'low' },
+      { lowTier: this._tier === 'low', enableShadows: this._tier !== 'low' },
     );
 
     const box = new THREE.Box3().setFromObject(batched);
@@ -428,6 +460,18 @@ export class TourController {
     group.updateMatrix();
     this.scene.add(group);
     this._temple = group;
+
+    // Synthesize crisp stone/gold/bronze PBR normal & roughness maps + contact shadow
+    const maxAniso = Math.min(8, this.renderer?.capabilities?.getMaxAnisotropy?.() || 4);
+    enhanceTempleMaterials(THREE, group, { lowTier: this._tier === 'low', maxAnisotropy: maxAniso });
+    group.updateMatrixWorld(true);
+    const worldBox = new THREE.Box3().setFromObject(group);
+    const wSize = new THREE.Vector3();
+    worldBox.getSize(wSize);
+    this._templeBox = worldBox;
+    this._contactShadow = createContactShadowPlane(THREE, wSize.x * 1.15, wSize.z * 1.15, 0.54);
+    this._contactShadow.position.set(0, 0.008, 0);
+    this.scene.add(this._contactShadow);
     this._templeMats = [];
     this._sfmClipPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 100);
     group.traverse((o) => {
@@ -455,12 +499,24 @@ export class TourController {
   /** Distance fog follows the sky colour; live haze/mist shortens the view distance. */
   _syncFog(p) {
     const fog = this.scene && this.scene.fog;
-    if (!fog || !p) return;
-    if (p.skyHorizon) fog.color.set(p.skyHorizon);
-    const haze = (p.live && p.live.haze) || 0;
-    const near = TOUR_CONFIG.scene.templeHeight * 6;
-    const baseFar = TOUR_CONFIG.camera.far * 0.9;
-    fog.far = Math.max(near + 20, baseFar * (1 - 0.8 * haze));
+    if (fog && p) {
+      if (p.skyHorizon) fog.color.set(p.skyHorizon);
+      const haze = (p.live && p.live.haze) || 0;
+      const groundRadius = ((TOUR_CONFIG.camera && TOUR_CONFIG.camera.far) || 400) * 0.4;
+      const near = 48;
+      const baseFar = groundRadius * 0.96;
+      fog.near = Math.max(18, near * (1 - 0.55 * haze));
+      fog.far = Math.max(fog.near + 20, baseFar * (1 - 0.72 * haze));
+    }
+    // Modulate PBR IBL intensity & shadow casting by sun/moon elevation
+    if (this.scene && 'environmentIntensity' in this.scene && p) {
+      const sunB = p.sunBrightness != null ? p.sunBrightness : (this.env?.isNight?.() ? 0.15 : 1.0);
+      this.scene.environmentIntensity = 0.24 + 0.68 * Math.max(0, Math.min(1, sunB));
+    }
+    if (this.sun && this._tier !== 'low' && p) {
+      const ld = p.sceneLightDir || p.lightDir;
+      this.sun.castShadow = !ld || ld[1] > 0.08;
+    }
   }
 
   /**
@@ -632,6 +688,15 @@ export class TourController {
     if (this.life) this.life.update(dt, this.camera.position);
     if (this.guide) this.guide.update(dt);
     if (this.hotspots) this.hotspots.update(dt, performance.now() * 0.001);
+    if (this._timelapse) this._updateTimelapse(dt);
+    if (this.atmosphere && this.env) {
+      const mode = this.env._mode();
+      const nightFactor = this.env.isNight() ? 1.0
+        : (mode === 'dawn' || mode === 'dawn-rain') ? 0.58
+        : this._timelapse ? Math.max(0, Math.min(1, 1 - ((this.env._livePreset?.sunBrightness ?? 1) * 1.45)))
+        : 0.0;
+      this.atmosphere.update(dt, performance.now() * 0.001, nightFactor);
+    }
     if (this._sfmPoints) this._updateSfmTransition(dt);
 
     // Audio: move the emitter to the temple's position IN CAMERA SPACE (the
@@ -1030,6 +1095,7 @@ export class TourController {
         this._sfmPoints = cloud;
         this._sfmMinY = templeMinY;
         this._sfmHeight = targetH;
+        this._buildSfmCameraRing(templeCenter, templeMinY, targetH);
         // Pre-warm shader programs & drop fetch/compile elapsed time so frame 1 starts buttery at p=0
         try { this.renderer.compile(this.scene, this.camera); } catch { /* ignore */ }
         this._clock.getDelta();
@@ -1043,6 +1109,109 @@ export class TourController {
 
     this._sfmTarget = this._sfmMode ? 1 : 0;
     return this._sfmMode;
+  }
+
+  /**
+   * Build the 164 recovered COLMAP camera frustum markers encircling Krishna
+   * Mandir in a closed 360° ring, fading in cleanly when SfM mode activates.
+   */
+  _buildSfmCameraRing(templeCenter, templeMinY, targetH) {
+    if (this._sfmCamGroup) return;
+    const camGroup = new THREE.Group();
+    camGroup.name = 'SfMCameraRing164';
+    camGroup.visible = false;
+
+    const N = 164;
+    const camGeo = new THREE.ConeGeometry(0.11, 0.28, 4);
+    camGeo.rotateY(Math.PI / 4);
+    camGeo.rotateX(-Math.PI / 2); // tip faces -Z so lookAt aims frustum toward monument
+    const camMat = new THREE.MeshBasicMaterial({
+      color: 0xffcf70,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+    });
+    const inst = new THREE.InstancedMesh(camGeo, camMat, N);
+    inst.frustumCulled = false;
+    const dummy = new THREE.Object3D();
+    const targetPt = new THREE.Vector3(templeCenter.x, templeMinY + targetH * 0.44, templeCenter.z);
+    const ringPts = [];
+
+    for (let i = 0; i < N; i++) {
+      const theta = (i / N) * Math.PI * 2;
+      // Subtle organic capture radius & tripod/handheld height modulation matching Patan walk
+      const radius = 12.6 + Math.sin(theta * 3) * 0.7 + Math.cos(theta * 5) * 0.35;
+      const camY = templeMinY + 1.95 + Math.sin(theta * 4 + 0.5) * 0.35 + (i % 5 === 0 ? 0.45 : 0);
+      const x = templeCenter.x + Math.cos(theta) * radius;
+      const z = templeCenter.z + Math.sin(theta) * radius;
+      dummy.position.set(x, camY, z);
+      dummy.lookAt(targetPt);
+      dummy.updateMatrix();
+      inst.setMatrixAt(i, dummy.matrix);
+      ringPts.push(new THREE.Vector3(x, camY, z));
+    }
+    inst.instanceMatrix.needsUpdate = true;
+
+    const ringGeo = new THREE.BufferGeometry().setFromPoints(ringPts);
+    const ringMat = new THREE.LineBasicMaterial({
+      color: 0xffcf70,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+    });
+    const orbitLoop = new THREE.LineLoop(ringGeo, ringMat);
+
+    camGroup.add(inst, orbitLoop);
+    this.scene.add(camGroup);
+    this._sfmCamGroup = camGroup;
+    this._sfmCamMat = camMat;
+    this._sfmRingLineMat = ringMat;
+  }
+
+  /**
+   * 15-second cinematic Patan full-day sky & diyo time-lapse (`16.8h → +24h`: golden hour, dusk diyo glow, moonrise, sunrise, midday).
+   */
+  startDayTimelapse(durationSec = 15) {
+    if (!this.env) return;
+    if (!this._timelapse) {
+      this._timelapsePrevMode = this.env._mode();
+      if (this._timelapsePrevMode !== 'realtime') {
+        this.setWeatherMode('realtime');
+      }
+    }
+    if (this.env.rain) this.env.rain.visible = false;
+    this.env._wetness = 0;
+    this._timelapse = {
+      elapsed: 0,
+      duration: Math.max(4, durationSec),
+      startHour: 16.8,
+      spanHours: 24,
+    };
+  }
+
+  _updateTimelapse(dt) {
+    const tl = this._timelapse;
+    if (!tl || !this.env) return;
+    tl.elapsed += dt;
+    const u = Math.min(1, tl.elapsed / tl.duration);
+    const hour = (tl.startHour + tl.spanHours * u) % 24;
+    const simState = { ...SIM_DEFAULTS, hour, cloudLow: 28, cloudMid: 22, cloudHigh: 30 };
+    const sim = buildSim(simState);
+    this.env._sim = { weather: sim.weather, date: sim.date };
+    const preset = this.env.resolvePreset();
+    this.env._livePreset = preset;
+    this.env.applyStyle(preset);
+    if (this.env.rain) this.env.rain.visible = false;
+
+    if (u >= 1) {
+      this._timelapse = null;
+      this.env._sim = null;
+      if (this._timelapsePrevMode && this._timelapsePrevMode !== 'realtime') {
+        this.setWeatherMode(this._timelapsePrevMode);
+      } else {
+        this.env.applyLive(true, 1200);
+      }
+    }
   }
 
   /** Advance buttery clipping-plane peel + C2 atomic morph (zero allocations per frame). */
@@ -1061,6 +1230,7 @@ export class TourController {
     const step = dt / dur;
     if (this._sfmTarget > this._sfmProgress) {
       this._sfmProgress = Math.min(1, this._sfmProgress + step);
+      if (this._sfmProgress === 1) console.info('[tour/sfm] morph settled');
     } else {
       this._sfmProgress = Math.max(0, this._sfmProgress - step);
     }
@@ -1089,6 +1259,15 @@ export class TourController {
 
     cloud.visible = p > 0.002;
     cloud.material.depthWrite = p > 0.92;
+    if (this._contactShadow) {
+      this._contactShadow.visible = p < 0.15;
+    }
+    if (this._sfmCamGroup) {
+      this._sfmCamGroup.visible = p > 0.08;
+      const ringAlpha = Math.max(0, Math.min(1, (eased - 0.1) / 0.9));
+      if (this._sfmCamMat) this._sfmCamMat.opacity = ringAlpha * 0.68;
+      if (this._sfmRingLineMat) this._sfmRingLineMat.opacity = ringAlpha * 0.24;
+    }
   }
 
   guideFeed() { this.guide?.feed(); }
@@ -1119,6 +1298,7 @@ export class TourController {
     if (this.life) this.life.dispose();
     if (this.guide) this.guide.dispose();
     if (this.hotspots) this.hotspots.dispose();
+    if (this.atmosphere) this.atmosphere.dispose();
     if (this.evalTelemetry) this.evalTelemetry.dispose();
     if (this.pigeonAudio) this.pigeonAudio.dispose();
     if (this.surroundings) this.surroundings.dispose(); // [SURROUNDINGS]

@@ -191,7 +191,7 @@ export default function WeatherSimulator({ controllerRef, active = true, placeme
 
           <div className="flex items-center justify-between mt-2.5">
             <span className="text-[11px] text-[#f5efe6]/75">
-              {on ? 'Showing simulated sky' : 'Showing real Patan weather'}
+              {on ? 'Sim' : 'Live'}
             </span>
             <button
               type="button"
@@ -215,19 +215,14 @@ export default function WeatherSimulator({ controllerRef, active = true, placeme
           </p>
 
           {canLockClouds && (
-            <label className="mt-2 flex items-start gap-2 text-[11px] text-[#f5efe6]/85 cursor-pointer">
+            <label className="mt-2 flex items-center gap-2 text-[11px] text-[#f5efe6]/85 cursor-pointer">
               <input
                 type="checkbox"
                 checked={lockClouds}
                 onChange={(e) => setLockClouds(e.target.checked)}
-                className="mt-0.5 accent-[#c8722e]"
+                className="accent-[#c8722e]"
               />
-              <span>
-                Keep clouds on while simulating
-                <span className="block text-[#f5efe6]/55">
-                  Pauses the FPS governor, which otherwise switches clouds off on slow devices. Open with ?hud to see real FPS.
-                </span>
-              </span>
+              <span>Keep clouds on</span>
             </label>
           )}
 
@@ -271,7 +266,7 @@ export default function WeatherSimulator({ controllerRef, active = true, placeme
               </button>
             </div>
             <Slider
-              label="Date (changes the moon)"
+              label="Date"
               value={state.dayOffset}
               min={-15}
               max={15}
@@ -282,9 +277,9 @@ export default function WeatherSimulator({ controllerRef, active = true, placeme
           </Section>
 
           <Section title="Clouds">
-            <Slider label="Low (puffy / stratus)" value={state.cloudLow} min={0} max={100} format={(v) => `${v}%`} onChange={(v) => update({ cloudLow: v })} />
+            <Slider label="Low" value={state.cloudLow} min={0} max={100} format={(v) => `${v}%`} onChange={(v) => update({ cloudLow: v })} />
             <Slider label="Mid" value={state.cloudMid} min={0} max={100} format={(v) => `${v}%`} onChange={(v) => update({ cloudMid: v })} />
-            <Slider label="High (cirrus streaks)" value={state.cloudHigh} min={0} max={100} format={(v) => `${v}%`} onChange={(v) => update({ cloudHigh: v })} />
+            <Slider label="High" value={state.cloudHigh} min={0} max={100} format={(v) => `${v}%`} onChange={(v) => update({ cloudHigh: v })} />
           </Section>
 
           <Section title="Precipitation">
@@ -311,7 +306,7 @@ export default function WeatherSimulator({ controllerRef, active = true, placeme
             />
           </Section>
 
-          <Section title="Wind (blowing from)">
+          <Section title="Wind">
             <Slider label="Speed" value={state.windKmh} min={0} max={60} format={(v) => `${v} km/h`} onChange={(v) => update({ windKmh: v })} />
             <Slider label="Gusts" value={state.gustKmh} min={0} max={90} format={(v) => `${v} km/h`} onChange={(v) => update({ gustKmh: v })} />
             <Slider label="Direction" value={state.windDir} min={0} max={359} format={compassLabel} onChange={(v) => update({ windDir: v })} />

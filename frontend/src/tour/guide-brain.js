@@ -378,6 +378,16 @@ export class GuideBrain {
       };
     }
 
+    // 2b. 15-second Patan full-day sky + diyo time-lapse
+    if (/\b(full day|time ?lapse|day cycle|sunrise to night|whole day)\b/.test(q)) {
+      return {
+        text: 'Watch Patan Durbar Square glide through 24 hours in 15 seconds — sunrise, midday sun, evening oil lamps lighting up, and starry moonrise!',
+        mood: 'happy',
+        action: { type: 'timelapse', durationSec: 15 },
+        followUps: ['How is the weather?', 'Tell me about this spot'],
+      };
+    }
+
     // 3. Weather / atmosphere commands
     const wantsWeatherChange = /\b(switch|change|make|set|turn|show)\b/.test(q);
     if (wantsWeatherChange || /^(day|dawn|night|rain|realtime|live weather|sunny|sunrise)$/.test(q)) {
@@ -482,7 +492,7 @@ export class GuideBrain {
       return {
         text: `Right now we’re experiencing ${desc}! You can ask me anytime to “switch to dawn”, “switch to day”, “night rain”, or “live weather” to see Krishna Mandir in a whole new mood.`,
         mood: 'talk',
-        followUps: ['Switch to dawn sky', 'Switch to day', 'Switch to live weather'],
+        followUps: ['Switch to dawn sky', 'Show me a full day in Patan', 'Switch to live weather'],
       };
     }
 

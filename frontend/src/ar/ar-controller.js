@@ -16,6 +16,7 @@ import {
   DEFAULT_CLOUD_DRIFT, DEFAULT_CIRRUS_DRIFT, PATAN,
 } from '@/ar/sky-model'
 import { createGroundMaterial } from '@/utils/ground-material'
+import { enhanceTempleMaterials } from '@/utils/pbr-enhancer'
 import { EvalTelemetry } from '@/utils/eval-telemetry'
 import { fetchBinary } from '@/utils/fetchGz'
 
@@ -285,14 +286,12 @@ export class ARController {
     this.scene.add(this.templeGroup)
 
     this._reportProgress(35, 'Loading Krishna Mandir…')
-    const gltf = await loader.loadAsync(this.config.assets.model, (evt) => {
-      if (!evt) return
-      const ratio = evt.lengthComputable && evt.total > 0
-        ? evt.loaded / evt.total
-        : Math.min(0.95, (evt.loaded || 0) / (7.7 * 1024 * 1024))
-      this._reportProgress(35 + Math.max(0, Math.min(1, ratio)) * 43, 'Loading Krishna Mandir…')
+    const buf = await fetchBinary(this.config.assets.model, (ratio) => {
+      this._reportProgress(35 + Math.max(0, Math.min(1, ratio)) * 42, 'Loading Krishna Mandir…')
     })
-    this._reportProgress(80, 'Preparing temple geometry…')
+    this._reportProgress(78, 'Preparing temple geometry…')
+    const gltf = await loader.parseAsync(buf, '')
+    this._reportProgress(81, 'Preparing temple geometry…')
     const model = gltf.scene
 
     const rawBox = new THREE.Box3().setFromObject(model)
@@ -309,6 +308,10 @@ export class ARController {
       THREE.MathUtils.degToRad(r.z),
     )
     mount.add(model)
+    enhanceTempleMaterials(THREE, mount, {
+      lowTier: this.q.tier === 'low',
+      maxAnisotropy: Math.min(8, this.renderer?.capabilities?.getMaxAnisotropy?.() || 4),
+    })
     this.templeGroup.add(mount)
 
     this.templeGroup.updateMatrixWorld(true)
@@ -512,8 +515,7 @@ export class ARController {
       createGroundMaterial(THREE, {
         tileSize: maxDim * 0.12,
         radius: maxDim * env.groundRadiusFactor,
-        hazeStart: 0.90,
-        hazeEnd: 0.99,
+        lowTier: this.q.tier === 'low',
       }),
     )
     ground.rotation.x = -Math.PI / 2

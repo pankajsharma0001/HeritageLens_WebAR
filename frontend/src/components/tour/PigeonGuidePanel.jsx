@@ -101,7 +101,7 @@ export default function PigeonGuidePanel({
     fullText: getPreference('guide.lang', 'en', VALID_LANGS) === 'ne'
       ? GUIDE_PROFILE.greetingNe
       : GUIDE_PROFILE.greeting,
-    followUps: ['Tell me about this spot', 'Guide me to next stop →', 'Quiz me!'],
+    followUps: ['Tell me about this spot', 'Show me a full day in Patan', 'Quiz me!'],
     quizOptions: null,
     quizAnswered: false,
     photo: null,
@@ -332,6 +332,7 @@ export default function PigeonGuidePanel({
     }
     else if (act.type === 'goto') ctrl?.goToWaypoint(act.index)
     else if (act.type === 'hotspot' && act.id) ctrl?.focusHotspot(act.id)
+    else if (act.type === 'timelapse') ctrl?.startDayTimelapse(act.durationSec || 15)
     else if (act.type === 'weather' && act.mode) onWeatherChange?.(act.mode)
     else if (act.type === 'moveMode' && act.mode) onMoveModeChange?.(act.mode)
   }
@@ -425,7 +426,7 @@ export default function PigeonGuidePanel({
     showPariReply({
       text: 'On my wings! *swoosh* Swooping right over to perch beside you!',
       mood: 'happy',
-      followUps: ['Tell me about this spot', 'Guide me to next stop →', 'Quiz me!'],
+      followUps: ['Tell me about this spot', 'Show me a full day in Patan', 'Quiz me!'],
     })
   }
 
